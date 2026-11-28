@@ -5,12 +5,6 @@ delegates tasks to **subagents**: isolated child `pi` processes, each with its
 own model, system prompt, and an explicit allowlist of tools, skills and
 extensions. Anything not named is unreachable.
 
-```jsonc
-subagent({ tasks: [
-  { agent: "reviewer", task: "Review src/parser.ts" },
-  { agent: "tester",   task: "Write tests for the parser", model: "anthropic/claude-haiku-4-5" }
-] })
-```
 
 ## The idea
 
