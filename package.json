@@ -3,6 +3,7 @@
 	"version": "0.1.0",
 	"private": true,
 	"description": "Subagent dispatch extension for pi — delegates tasks to isolated child agent processes with explicitly chosen tools and skills",
+	"license": "GPL-3.0-or-later",
 	"type": "module",
 	"pi": {
 		"extensions": [

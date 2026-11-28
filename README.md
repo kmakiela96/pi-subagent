@@ -140,3 +140,7 @@ These are guardrails against model mistakes, **not a sandbox**.
 - The shell denylist matches binary basenames only.
 
 Use an OS sandbox when you need a real security boundary.
+
+## License
+
+[GPL-3.0-or-later](LICENSE). Copyright (C) 2026 Konstanty Makiela.
