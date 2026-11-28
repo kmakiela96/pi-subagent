@@ -1,0 +1,4 @@
+node_modules/
+.ck/
+/.linux-stage-*
+.pi/
