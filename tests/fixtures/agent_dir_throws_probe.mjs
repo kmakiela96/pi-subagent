@@ -1,3 +1,4 @@
+// @ts-check
 import { registerHooks } from "node:module";
 
 registerHooks({
@@ -12,14 +13,16 @@ registerHooks({
 	},
 });
 
-const { loadExtension, startSession } = await import("../support/dispatch-harness.mjs");
-const { makeFakeCtx } = await import("../support/unit-harness.mjs");
-const { importSrc } = await import("../support/src.mjs");
-await importSrc("index.ts");
-globalThis.agentDirThrows = true;
+const { loadExtension, startSession } = await import("../support/dispatch-harness.ts");
+const { makeFakeCtx, requireTool, asToolContext } = await import("../support/unit-harness.ts");
+const { importSrc, SRC_FILES } = await import("../support/src.ts");
+await importSrc(SRC_FILES.EXTENSION_ENTRY);
+const flags = /** @type {typeof globalThis & { agentDirThrows?: boolean }} */ (globalThis);
+flags.agentDirThrows = true;
 const api = await loadExtension();
 const ctx = makeFakeCtx({ cwd: process.cwd() });
 if (process.argv[2] === "session_start") {
+	/** @type {{ message: string, level: string | undefined }[]} */
 	const notices = [];
 	ctx.ui.notify = (message, level) => notices.push({ message, level });
 	let threw = null;
@@ -30,6 +33,7 @@ if (process.argv[2] === "session_start") {
 	}
 	console.log(JSON.stringify({ threw, notices }));
 } else {
-	const res = await api.state.tool.execute("c", { agent: "a", task: "t" }, undefined, undefined, ctx);
-	console.log(JSON.stringify({ text: res.content[0].text, isError: res.isError }));
+	const res = await requireTool(api.state).execute("c", { agent: "a", task: "t" }, undefined, undefined, asToolContext(ctx));
+	const first = res.content[0];
+	console.log(JSON.stringify({ text: first?.type === "text" ? first.text : undefined, isError: res.isError }));
 }

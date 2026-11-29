@@ -1,3 +1,4 @@
+// @ts-check
 import { Type } from "typebox";
 
 export const configSchema = Type.Object(

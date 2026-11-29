@@ -114,11 +114,12 @@ user agents. Keep those directories gitignored.
 npm install
 npm run test:unit    # fast: unit + integration, no real pi or model
 npm test             # full suite; spawns real `pi -p`, needs model credentials
-npm run typecheck    # tsc --noEmit (tests strip types without checking them)
+npm run typecheck    # tsc --noEmit for extensions and for tests (two programs)
 ```
 
-Run `npm test` and `npm run typecheck` after changing `extensions/**/*.ts`.
-After a fresh install, run `node tests/support/setup-unit-test-deps.mjs` once
+Run `npm test` and `npm run typecheck` after changing `extensions/**/*.ts` or
+`tests/**/*.ts`.
+After a fresh install, run `node tests/support/setup-unit-test-deps.ts` once
 before the `test:*` scripts. Inside a subagent, unset the `PI_SUBAGENT_*`
 variables first. Otherwise the extension refuses to register and the tests
 fail. See [AGENTS.md](AGENTS.md) for the manual checks against real pi and the

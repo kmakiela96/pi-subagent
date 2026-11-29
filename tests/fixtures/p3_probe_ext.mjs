@@ -1,5 +1,7 @@
+// @ts-check
 import { writeFileSync } from "node:fs";
 const NAME = "p3probe";
+/** @param {import("@earendil-works/pi-coding-agent").ExtensionAPI} pi */
 export default function (pi) {
   pi.registerTool({
     name: NAME,
@@ -8,9 +10,10 @@ export default function (pi) {
     promptSnippet: "P3SNIPPET_MARKER snippet text",
     promptGuidelines: ["P3GUIDE_MARKER guideline text"],
     parameters: { type: "object", properties: {} },
-    async execute() { return { content: [{ type: "text", text: "x" }] }; },
+    async execute() { return { content: [{ type: "text", text: "x" }], details: undefined }; },
   });
-  const out = process.env.P3_OUT;
+  const out = process.env.P3_OUT ?? "";
+  /** @type {Record<string, unknown>} */
   const state = {};
   pi.on("session_start", () => {
     state.active = pi.getActiveTools();

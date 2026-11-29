@@ -14,12 +14,13 @@
 		"node": ">=22.18"
 	},
 	"scripts": {
-		"pretest": "node tests/support/setup-unit-test-deps.mjs",
-		"test": "node --test 'tests/unit/*.test.mjs' 'tests/integration/*.test.mjs' 'tests/lifecycle/*.test.mjs' 'tests/live/*.test.mjs'",
-		"test:unit": "node --test 'tests/unit/*.test.mjs' 'tests/integration/*.test.mjs'",
-		"test:lifecycle": "node --test 'tests/lifecycle/*.test.mjs'",
-		"test:live": "node --test 'tests/live/*.test.mjs'",
-		"typecheck": "tsc --noEmit"
+		"pretest": "node tests/support/setup-unit-test-deps.ts",
+		"test": "node --test 'tests/unit/*.test.ts' 'tests/integration/*.test.ts' 'tests/lifecycle/*.test.ts' 'tests/live/*.test.ts'",
+		"test:unit": "node --test 'tests/unit/*.test.ts' 'tests/integration/*.test.ts'",
+		"test:lifecycle": "node --test 'tests/lifecycle/*.test.ts'",
+		"test:live": "node --test 'tests/live/*.test.ts'",
+		"typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tests/tsconfig.json",
+		"typecheck:tests": "tsc --noEmit -p tests/tsconfig.json"
 	},
 	"devDependencies": {
 		"@types/node": "^26.6.5",

@@ -10,7 +10,7 @@ npm test
 
 Expect 0 failures. One skipped test (§6c empty-PATH) is normal. The suite spawns real `pi -p` sessions, so working model credentials are required.
 
-For a fast loop while editing, `npm run test:unit` runs `tests/unit` and `tests/integration` only (no real pi, no model). `pretest` does not run for `test:*` scripts, so after a fresh install run `node tests/support/setup-unit-test-deps.mjs` first. See `tests/README.md` for the layout and the other scripts.
+For a fast loop while editing, `npm run test:unit` runs `tests/unit` and `tests/integration` only (no real pi, no model). `pretest` does not run for `test:*` scripts, so after a fresh install run `node tests/support/setup-unit-test-deps.ts` first. See `tests/README.md` for the layout and the other scripts.
 
 Running the suite or any manual check from inside a subagent leaves `PI_SUBAGENT_*` set in the environment. The extension then refuses to register, so the tests fail and the manual checks pass vacuously (nothing under test ran). Unset them: `env -u PI_SUBAGENT_PARENT_PID -u PI_SUBAGENT_TEMP_DIR -u PI_SUBAGENT_TAG -u PI_SUBAGENT_DIR npm test`. The helper library below does this for every `pi` it launches.
 
@@ -20,7 +20,7 @@ Running the suite or any manual check from inside a subagent leaves `PI_SUBAGENT
 npm run typecheck
 ```
 
-Expect 0 errors. The tests run through Node's default type stripping (Node ≥ 22.18), which strips types without checking them, so only this step catches type errors. Run it after every change to `extensions/**/*.ts`, together with `npm test`. If `node_modules` was just reinstalled, run `node tests/support/setup-unit-test-deps.mjs` first to restore the pi package symlinks.
+Expect 0 errors. It runs two `tsc` programs: `extensions/**` (`tsconfig.json`) and `tests/**` (`tests/tsconfig.json`: strict, `erasableSyntaxOnly`, `verbatimModuleSyntax`, unused locals/parameters, and `checkJs` for the `.mjs` fixtures). The tests still run through Node's default type stripping (Node ≥ 22.18), which strips types without checking them, so only this step catches type errors. Both programs resolve `@earendil-works/*` through the symlinks the setup script creates, so run the setup script first on a fresh install. Run it after every change to `extensions/**/*.ts` or `tests/**/*.ts`, together with `npm test`. If `node_modules` was just reinstalled, run `node tests/support/setup-unit-test-deps.ts` first to restore the pi package symlinks.
 
 ## Manual checks
 
@@ -73,10 +73,10 @@ p1_text() {
 }
 p1_cli_fx() {
   P1_FX=$(mktemp -d "$TMPDIR/p1-cli.XXXXXX"); P1_FX=$(cd "$P1_FX" && pwd -P)
-  node --input-type=module -e 'const m=await import(process.argv[1]+"/tests/support/cli-fixtures.mjs");m.createCliFixturesIn(process.argv[2])' "$REPO" "$P1_FX"
+  node --input-type=module -e 'const m=await import(process.argv[1]+"/tests/support/cli-fixtures.ts");m.createCliFixturesIn(process.argv[2])' "$REPO" "$P1_FX"
 }
 p1_cli_fx_stop() {
-  [ -n "$P1_FX" ] && [ -d "$P1_FX" ] && node --input-type=module -e 'const m=await import(process.argv[1]+"/tests/support/cli-fixtures.mjs");m.killFixtureProcesses({pidsLog:process.argv[2]+"/pids.log"})' "$REPO" "$P1_FX"; true
+  [ -n "$P1_FX" ] && [ -d "$P1_FX" ] && node --input-type=module -e 'const m=await import(process.argv[1]+"/tests/support/cli-fixtures.ts");m.killFixtureProcesses({pidsLog:process.argv[2]+"/pids.log"})' "$REPO" "$P1_FX"; true
 }
 p1_cli_agent() {
   mkdir -p "$P/.pi/agents/$1/tools"
@@ -450,7 +450,7 @@ p1_cleanup
 
 Expected: `PASS 16 truncation`.
 
-Checks 17 to 22 cover the CLI tools (`extensions/subagent/CLI_TOOLS.md`). They use the CLI helpers of the library above: `p1_cli_fx` creates the fixture programs of `tests/README.md` (`createCliFixturesIn`, exported by `tests/support/cli-fixtures.mjs`) in `$P1_FX` under `$TMPDIR`; `p1_cli_agent name 'tools: [..]' tool 'config-json'` writes a project agent plus `tools/<tool>.cli.json`; `p1_cli_tool name tool 'config-json'` adds a further CLI config to an existing agent; `p1_fx_invocations` counts the recorded invocations of the argv recorder (`$P1_FX/bin/argvrec`); `p1_cleanup` also SIGKILLs recorded fixture pids and removes `$P1_FX`. The fixtures are real programs recording to `$P1_FX/invocations.log` and `$P1_FX/pids.log`, so a second program that ran, or a process left behind, is visible. Run the checks one at a time, with no other pi sessions running (check 21 counts processes under its own parent).
+Checks 17 to 22 cover the CLI tools (`extensions/subagent/CLI_TOOLS.md`). They use the CLI helpers of the library above: `p1_cli_fx` creates the fixture programs of `tests/README.md` (`createCliFixturesIn`, exported by `tests/support/cli-fixtures.ts`) in `$P1_FX` under `$TMPDIR`; `p1_cli_agent name 'tools: [..]' tool 'config-json'` writes a project agent plus `tools/<tool>.cli.json`; `p1_cli_tool name tool 'config-json'` adds a further CLI config to an existing agent; `p1_fx_invocations` counts the recorded invocations of the argv recorder (`$P1_FX/bin/argvrec`); `p1_cleanup` also SIGKILLs recorded fixture pids and removes `$P1_FX`. The fixtures are real programs recording to `$P1_FX/invocations.log` and `$P1_FX/pids.log`, so a second program that ran, or a process left behind, is visible. Run the checks one at a time, with no other pi sessions running (check 21 counts processes under its own parent).
 
 ### 17. CLI-restricted agent through a real model: the tool runs, a second program cannot (§3d, §3e, P3 (a))
 

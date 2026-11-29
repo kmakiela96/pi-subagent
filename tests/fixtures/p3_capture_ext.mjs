@@ -1,6 +1,9 @@
+// @ts-check
 import { writeFileSync } from "node:fs";
+/** @param {import("@earendil-works/pi-coding-agent").ExtensionAPI} pi */
 export default function (pi) {
-  const out = process.env.P3_OUT;
+  const out = process.env.P3_OUT ?? "";
+  /** @type {Record<string, unknown>} */
   const state = {};
   pi.on("session_start", () => {
     state.active = pi.getActiveTools();
