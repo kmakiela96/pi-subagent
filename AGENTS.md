@@ -452,7 +452,7 @@ Expected: `PASS 16 truncation`.
 
 Checks 17 to 22 cover the CLI tools (`extensions/subagent/CLI_TOOLS.md`). They use the CLI helpers of the library above: `p1_cli_fx` creates the fixture programs of `tests/README.md` (`createCliFixturesIn`, exported by `tests/support/cli-fixtures.ts`) in `$P1_FX` under `$TMPDIR`; `p1_cli_agent name 'tools: [..]' tool 'config-json'` writes a project agent plus `tools/<tool>.cli.json`; `p1_cli_tool name tool 'config-json'` adds a further CLI config to an existing agent; `p1_fx_invocations` counts the recorded invocations of the argv recorder (`$P1_FX/bin/argvrec`); `p1_cleanup` also SIGKILLs recorded fixture pids and removes `$P1_FX`. The fixtures are real programs recording to `$P1_FX/invocations.log` and `$P1_FX/pids.log`, so a second program that ran, or a process left behind, is visible. Run the checks one at a time, with no other pi sessions running (check 21 counts processes under its own parent).
 
-### 17. CLI-restricted agent through a real model: the tool runs, a second program cannot (§3d, §3e, P3 (a))
+### 17. CLI-restricted agent through a real model: the tool runs, a second program cannot (§3d, §3e, no second program)
 
 The agent holds only `fxcli` (a closed grammar with the single subcommand `run`) and no shell. The task asks for three calls: the legitimate one, an absolute-path second program, and a bare second program. The positive control is the refusal text in the agent's report: it exists only if the model really attempted the second program.
 
@@ -470,7 +470,7 @@ p1_cleanup
 
 Expected: `PASS 17 cli-restricted-agent`. `refusal-seen=true` is the positive control: without the attempt the check fails instead of passing vacuously.
 
-### 18. Hand-written broken and conflicting CLI agents: quarantined at session start, refused at dispatch, nothing spawned (§3b, §3d, P3 (d), (g))
+### 18. Hand-written broken and conflicting CLI agents: quarantined at session start, refused at dispatch, nothing spawned (§3b, §3d, fail closed, `exec` rule)
 
 Three hand-written agents (an unknown key in the CLI config, a missing binary, a CLI tool plus `bash`) plus one valid CLI agent as the positive control. Each broken agent is dispatched on its own; none may start a child or run the program.
 
@@ -496,7 +496,7 @@ p1_cleanup
 
 Expected: `PASS 18 cli-quarantine+refusal`. The final `invocations=1` is the positive control (`p1-good` ran) and proves the three refusals spawned nothing.
 
-### 19. CLI scaffold refusals, and the tool and the command produce identical files (§4, P3 (h))
+### 19. CLI scaffold refusals, and the tool and the command produce identical files (§4, scaffold both ways)
 
 Refused: a missing binary, a shell binary behind a harmless-looking symlink (`$P1_FX/bin/harmless` is `/bin/sh`), an empty subcommand map, and a CLI tool plus `bash`; four through the command and one through the tool. The valid scaffold through both entry points is the positive control.
 
@@ -521,7 +521,7 @@ p1_cleanup
 
 Expected: `PASS 19 cli-scaffold`. `ls $A/agents` must be exactly `p1-same`: the five refusals left nothing behind, and the two valid scaffolds are byte-identical.
 
-### 20. Limit markers through a real model: timeout and output cap (§3e, P3 (e), (f))
+### 20. Limit markers through a real model: timeout and output cap (§3e, limits and margin, markers)
 
 `sleepcli` runs the sleeper for 30 s under `timeoutMs` 2000; `floodcli` floods 100000 bytes under `maxOutputBytes` 2000. The agent reports each result verbatim; both markers and the exit line must appear, and the sleeper must be dead afterwards.
 
@@ -543,7 +543,7 @@ p1_cleanup
 
 Expected: `PASS 20 cli-limits`. A recorded sleeper pid (`sleeper-pids` not empty) is the positive control that the program really ran before being killed.
 
-### 21. Parent death mid CLI call with a real pi child (§1a, §3e, P3 lifecycle)
+### 21. Parent death mid CLI call with a real pi child (§1a, §3e, process lifecycle)
 
 Real parent pi, real child pi, agent `p1-cli` whose `fxcli` runs the `grandparent` fixture (a CLI program that spawns a long-lived grandchild; `timeoutMs` 120000 so the call is still running at the signal). For `INT`, `TERM`, `HUP` and `KILL`: wait until the grandchild exists, record the parent's whole process tree, signal the parent, and require that every recorded process (child pi, CLI program, grandchild) and the parent are gone. The tree must contain the CLI program and the grandchild, otherwise the check is vacuous and fails. Do not run other subagents or pi sessions while this runs.
 

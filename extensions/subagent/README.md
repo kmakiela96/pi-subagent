@@ -3,7 +3,7 @@
 Delegate work to isolated child `pi` processes ("subagents") with their own
 model, system prompt, and explicitly chosen tools and skills.
 
-**Scope:** dispatch, P1 templates, P2 provenance/cross-list, P3 CLI tools:
+**Scope:** dispatch, tool-restriction templates, provenance/cross-list, CLI tools:
 bounded and contained dispatch, per-agent tool restrictions via templates,
 fail-closed validation, scaffolding, cross-list validation of extension tools,
 provenance reporting, and dedicated per-program CLI tools without a shell. See

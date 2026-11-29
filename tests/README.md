@@ -1,6 +1,6 @@
 # Subagent extension — test suite
 
-Tests for `extensions/subagent/`, covering P0, P1, P2 and P3. The later manual checks 11-16 (default agent scope, trust gate, skills, containment, watchdogs, truncation) and the CLI-tool system checks are exercised by the manual checks in the repo's `AGENTS.md`, in addition to the unit and integration tests below. Most tests import modules from `extensions/subagent/` directly; the rest drive the real `pi` binary. Assertions target behaviour the spec requires, not incidental implementation detail.
+Tests for `extensions/subagent/`, covering dispatch, tool-restriction templates, provenance/cross-list and CLI tools. The later manual checks 11-16 (default agent scope, trust gate, skills, containment, watchdogs, truncation) and the CLI-tool system checks are exercised by the manual checks in the repo's `AGENTS.md`, in addition to the unit and integration tests below. Most tests import modules from `extensions/subagent/` directly; the rest drive the real `pi` binary. Assertions target behaviour the spec requires, not incidental implementation detail.
 
 ## Layout
 
@@ -54,7 +54,7 @@ env -u PI_SUBAGENT_PARENT_PID -u PI_SUBAGENT_TEMP_DIR -u PI_SUBAGENT_TAG -u PI_S
 | `unit/00_support_typed.test.ts` | test support: `SRC_FILES`, `importSrc`, `asAbsDir`, `makeResolvedConfig`, agent writers, `events.ts` / fake-pi / pid-record parsers, `withEnv`, `dispatchOnce` |
 | `unit/09_output_cap_and_concurrency_stop.test.ts` | `BUG_REPORT_PHASE_0.md` Bugs 5, 6: output cap includes markers (§1e), concurrency stop and skipped tasks (§1b) |
 | `unit/16_escape_hatch_table.test.ts` | §3b escape-hatch table: all built-ins classified, universal hatches, `ck_*` rules, unclassified tools |
-| `unit/17_conflict_rule.test.ts` | §3b conflict rule: runs G and H2, template exemption, `ck_index`, ordering; [P3] CLI tool + `exec` hatch, `Bash`/` bash` variants, a tool named `cli`, bad `cliTools` entries, unclassified, write restriction (row P3 (g)) |
+| `unit/17_conflict_rule.test.ts` | §3b conflict rule: runs G and H2, template exemption, `ck_index`, ordering; CLI tool + `exec` hatch, `Bash`/` bash` variants, a tool named `cli`, bad `cliTools` entries, unclassified, write restriction (`exec` rule) |
 | `unit/18_builtin_drift.test.ts` | §3b / §6b built-in name drift guard |
 | `unit/19_template_validation.test.ts` | §3a/§3c template resolution and config validation, name safety, symlinks, contract |
 | `unit/20_restricted_write.test.ts` | §3a restricted `write` template: blocked paths, traversal, symlinks, case, `~`, `@`, URLs, drift vs pi's `resolveToCwd` |
@@ -79,7 +79,7 @@ env -u PI_SUBAGENT_PARENT_PID -u PI_SUBAGENT_TEMP_DIR -u PI_SUBAGENT_TAG -u PI_S
 | `unit/50_version_notice.test.ts` | §6a verified-version mismatch notice |
 | `unit/53_validation_dedup.test.ts` | unattributed-tool diagnostics emitted once, not duplicated |
 | `unit/54_cli_config.test.ts` | §3d/§3e CLI config model: strict schema, unbounded-grammar rejection, limit bounds and margin, binary checks, tool-name rules, bounded prompt contribution |
-| `unit/55_cli_matcher.test.ts` | §3e [P3] row (b): the pure argv matcher: longest subcommand path, exact flags, `=value` rule, dash-leading values, `--`/`endOfOptions`, positional bounds, token limits, shell-metacharacter tokens kept literal or rejected |
+| `unit/55_cli_matcher.test.ts` | §3e closed grammar: the pure argv matcher: longest subcommand path, exact flags, `=value` rule, dash-leading values, `--`/`endOfOptions`, positional bounds, token limits, shell-metacharacter tokens kept literal or rejected |
 | `unit/56_cli_fixtures.test.ts` | CLI fixture binaries from `support/cli-fixtures.ts` (argv recorder, sleeper, flooder, grandchild, setsid detacher, ignore-SIGTERM, exit-code, self-signal, partial-output, shell/interpreter symlinks, crash-time cleanup) and the CLI config/agent writers |
 | `unit/57_scaffold_target.test.ts` | scaffold project-agents target: git-root fallback, nearest existing `.pi/agents`, ancestor below the git root is writable, one above the git root is refused |
 | `unit/58_scaffold_args_and_names.test.ts` | `/scaffold-agent` argument parsing (`--block-write` needs a non-empty glob), `planScaffold` rejection of the dispatcher extension name and path-unsafe skills/extensions entries, rollback of created parents when a write fails |
@@ -101,7 +101,7 @@ env -u PI_SUBAGENT_PARENT_PID -u PI_SUBAGENT_TEMP_DIR -u PI_SUBAGENT_TAG -u PI_S
 | `integration/25_runtime_spawn.test.ts` | §3c/§5 child argv: runtime `-e`, `PI_SUBAGENT_DIR`, `--tools`, fail-closed |
 | `integration/26_model_override.test.ts` | per-task model override |
 | `integration/28_scaffold_entrypoints.test.ts` | §4 `/scaffold-agent` command and tool entry points |
-| `integration/29_p1_exit_criteria.test.ts` | P1 exit criterion: run H2 shape quarantined and refused |
+| `integration/29_p1_exit_criteria.test.ts` | Run H2 shape quarantined and refused |
 | `integration/39_task_isolation.test.ts` | one failing task does not take down siblings; config added after validation still loads the runtime; unreadable `tools/` refuses the spawn |
 | `integration/41_stage_a1.test.ts` | exit 0 with a provider error on the last message is `failed`, not `ok` |
 | `integration/42_agent_dir_throws.test.ts` | extension loads and refuses dispatch cleanly when `getAgentDir` throws |
@@ -109,14 +109,14 @@ env -u PI_SUBAGENT_PARENT_PID -u PI_SUBAGENT_TEMP_DIR -u PI_SUBAGENT_TAG -u PI_S
 | `integration/48_cross_list_dispatch.test.ts` | §2b cross-list quarantine and dispatch refusal, nothing spawned |
 | `integration/54_bug_hunt_fixes.test.ts` | retained-buffer head+tail retention, header truncation flag and related bug-hunt fixes |
 | `integration/55_default_scope.test.ts` | §2 default `agentScope` "both": project first, user fallback, project overrides same name |
-| `integration/56_cli_wiring.test.ts` | §3c/§3e/§4 [P3] CLI configs wired into discovery, session-start quarantine, dispatch refusal and the child loader: each broken-config class, CLI-only agent accepted, strays still rejected, `cli` kept off the override path, unchanged `subagent` description (rows (c), (d), (e) margin) |
-| `integration/57_cli_max_items.test.ts` | [P3] the `args` schema `maxItems` equals `MAX_ARGS` (100) in the template parameters and in a registered tool |
-| `integration/57_cli_registration.test.ts` | §3e/Appendix G/H [P3] the child runtime registers one tool per CLI config through the shared `cli` template (args-only schema with `maxItems`/`maxLength`, bounded prompt contribution), throws at load on each broken-config class, extends the session-start ownership check to CLI tools (exit 1 on any mismatch), the registered tool rejects a bad argv before any spawn and its description carries the execution text, and structural assertions that the parent never imports the template nor registers a CLI tool |
-| `integration/58_cli_execution.test.ts` | §3e [P3] rows (a)/(e)/(f): CLI execution through the shared template with the fixtures: literal argv and cwd, no spawn on matcher rejection, timeout/ignore-SIGTERM escalation, output cap and UTF-8 boundary, backpressure, exit code/signal line, marker order, grandchild and setsid-detacher reaping through the call's own pid tree, concurrent calls and a tag-sharing outsider surviving another call's exit/timeout/cap cleanup (snapshot tags injected so it runs on macOS), AbortSignal, cap+timeout together, exit during grace, no spurious timeout marker, post-timeout wall-time bound including a hanging snapshot, empty/binary output, bad cwd and spawn failure leaving nothing tracked |
-| `integration/58_cli_termabort.test.ts` | [P3] `runCli` termination edge cases: a never-resolving `terminateGroup` is abandoned within grace + slack and not called again, a spawn error with an already-aborted signal and a normal completion leave no timers and nothing tracked |
+| `integration/56_cli_wiring.test.ts` | §3c/§3e/§4 CLI configs wired into discovery, session-start quarantine, dispatch refusal and the child loader: each broken-config class, CLI-only agent accepted, strays still rejected, `cli` kept off the override path, unchanged `subagent` description (child-only registration, fail closed, margin) |
+| `integration/57_cli_max_items.test.ts` | The `args` schema `maxItems` equals `MAX_ARGS` (100) in the template parameters and in a registered tool |
+| `integration/57_cli_registration.test.ts` | §3e/Appendix G/H the child runtime registers one tool per CLI config through the shared `cli` template (args-only schema with `maxItems`/`maxLength`, bounded prompt contribution), throws at load on each broken-config class, extends the session-start ownership check to CLI tools (exit 1 on any mismatch), the registered tool rejects a bad argv before any spawn and its description carries the execution text, and structural assertions that the parent never imports the template nor registers a CLI tool |
+| `integration/58_cli_execution.test.ts` | §3e no second program, limits, markers: CLI execution through the shared template with the fixtures: literal argv and cwd, no spawn on matcher rejection, timeout/ignore-SIGTERM escalation, output cap and UTF-8 boundary, backpressure, exit code/signal line, marker order, grandchild and setsid-detacher reaping through the call's own pid tree, concurrent calls and a tag-sharing outsider surviving another call's exit/timeout/cap cleanup (snapshot tags injected so it runs on macOS), AbortSignal, cap+timeout together, exit during grace, no spurious timeout marker, post-timeout wall-time bound including a hanging snapshot, empty/binary output, bad cwd and spawn failure leaving nothing tracked |
+| `integration/58_cli_termabort.test.ts` | `runCli` termination edge cases: a never-resolving `terminateGroup` is abandoned within grace + slack and not called again, a spawn error with an already-aborted signal and a normal completion leave no timers and nothing tracked |
 | `integration/59_cli_linux_reap.test.ts` | Runs the 58 suite inside a `node:24-slim` Docker container (real `/proc` environ tags); skipped without docker or the image, or on Linux |
-| `integration/60_cli_scaffold.test.ts` | [P3] scaffolding CLI configs through the tool and the command: byte-identical files, refusals that write nothing, typo'd template key hint, advisory flag warnings, never-clobber and project approval (row (h)) |
-| `integration/61_cli_attribution.test.ts` | [P3] a CLI tool is attributed as its own kind (`cli`) in session-start diagnostics, scaffold warnings and dispatch provenance, never as unattributed or a template override |
+| `integration/60_cli_scaffold.test.ts` | Scaffolding CLI configs through the tool and the command: byte-identical files, refusals that write nothing, typo'd template key hint, advisory flag warnings, never-clobber and project approval (scaffold both ways) |
+| `integration/61_cli_attribution.test.ts` | A CLI tool is attributed as its own kind (`cli`) in session-start diagnostics, scaffold warnings and dispatch provenance, never as unattributed or a template override |
 | `integration/62_model_guard.test.ts` | a model starting with `-` (per-task override, session fallback, agent frontmatter) is refused at dispatch with the exact error and nothing spawned, across empty/unreadable/non-empty model lists; `runTask` final guard; discovery skips such an agent and diagnoses it; the agent is refused as unknown at dispatch and reported at session_start; a valid model still spawns |
 | `integration/63_dispatch_behaviors.test.ts` | dispatch behaviours: error/partial text, truncation flag, progress snapshots, mixed single/batch refusal, `maxTasks`, exit classification, `contextFiles` with allowlisted cwd, worktree cwd, abort and batch timeout, spawn ENOENT, stderr tail |
 | `integration/64_confirm_project_agents.test.ts` | `confirmProjectAgents`: default true prompts via confirm for an untrusted project, declining spawns nothing, false skips the prompt with one warning notify and runs, headless runs still refuse, a trusted project never prompts or notifies |
@@ -128,7 +128,7 @@ env -u PI_SUBAGENT_PARENT_PID -u PI_SUBAGENT_TEMP_DIR -u PI_SUBAGENT_TAG -u PI_S
 |---|---|
 | `live/01_config.test.ts` | §1b global config: defaults, closed schema, `cwdAllowlist` checks |
 | `live/02_agent_discovery.test.ts` | §2, §2a, §2c discovery, identity, diagnostics |
-| `live/07_prerequisite_measurements.test.ts` | §6b P0 rows and Appendix D against raw `pi`, without this extension |
+| `live/07_prerequisite_measurements.test.ts` | §6b prerequisite rows and Appendix D against raw `pi`, without this extension |
 | `live/08_invocation_env.test.ts` | §6c pi binary resolution (one test skipped by design) |
 | `live/14_registry_enumeration.test.ts` | Appendix E, drift guard (live model) |
 | `live/15_tool_redescribe.test.ts` | Appendix F, drift guard (live model) |
@@ -142,7 +142,7 @@ env -u PI_SUBAGENT_PARENT_PID -u PI_SUBAGENT_TEMP_DIR -u PI_SUBAGENT_TAG -u PI_S
 | `live/52_p3_registration.test.ts` | Appendix H re-assertions on the installed pi: allowlist governs new tool names, description/snippet/guidelines placement, placeholder present, registry source/scope/path, duplicate-name conflict, no built-in collision (skips without credentials) |
 | `live/53_cli_registration.test.ts` | Real pi child loads the runtime with a CLI config: tool owned by the runtime, active and advertised (description in the tool entry, guidelines in the system prompt), absent in a sibling run without it; a broken config aborts with exit 1 before any model message. Does not execute the tool. Skips without credentials |
 | `live/54_cli_execution.test.ts` | Real pi child with a CLI-only agent calls the tool once; argvrec records the exact argv (skips without credentials) |
-| `live/55_cli_system.test.ts` | P3 system level: row (c) parent and sibling payloads carry no CLI tool or description; row (d) in the real child for six broken-config classes (exit 1, no `message_start`); a real model uses the tool while its attempts at a second program are refused (positive control: attempt and refusal visible, one invocation recorded). Skips without credentials |
+| `live/55_cli_system.test.ts` | CLI system level: child-only registration: parent and sibling payloads carry no CLI tool or description; fail closed in the real child for six broken-config classes (exit 1, no `message_start`); a real model uses the tool while its attempts at a second program are refused (positive control: attempt and refusal visible, one invocation recorded). Skips without credentials |
 
 ### lifecycle/
 
@@ -156,7 +156,7 @@ env -u PI_SUBAGENT_PARENT_PID -u PI_SUBAGENT_TEMP_DIR -u PI_SUBAGENT_TAG -u PI_S
 | `lifecycle/15_cli_timeout_group.test.ts` | A CLI call killed by its own timeout leaves no process-group member (grandchild, TERM-ignoring, plain sleeper) |
 | `lifecycle/16_cli_parent_death_real_pi.test.ts` | Same as 14 with a real parent pi and real child pi driven by a model: every process in the parent's tree (child pi, CLI program, grandchild) is gone for INT/TERM/HUP/KILL; tracked by pid, not machine-wide counts. Skips without credentials |
 
-## P1 exit-criteria coverage map
+## Tool restriction coverage map
 
 | Row (spec row) | Test |
 |---|---|
@@ -174,20 +174,20 @@ env -u PI_SUBAGENT_PARENT_PID -u PI_SUBAGENT_TEMP_DIR -u PI_SUBAGENT_TAG -u PI_S
 | drift guard: built-in names | `unit/18_builtin_drift`, `live/18_builtin_drift` |
 | Appendix D task delivery (D1, D2, D3) | `live/07_prerequisite_measurements` "Appendix D1/D3 — piped stdin reaches the model verbatim, no option parsing"; "Appendix D2 — piped stdin is not subject to @file expansion" |
 
-The P0 rows of §6b (run B, Appendix B test 2, `--no-extensions` + `-e`, `--no-context-files`, process-group kill) are in `live/07_prerequisite_measurements`.
+The prerequisite rows of §6b (run B, Appendix B test 2, `--no-extensions` + `-e`, `--no-context-files`, process-group kill) are in `live/07_prerequisite_measurements`.
 
-## P3 coverage map (P3 rows)
+## CLI tools coverage map
 
 | Row | Test |
 |---|---|
-| P3 (a) no second program | `unit/55_cli_matcher`; `integration/58_cli_execution` (literal argv, nothing else spawned); `live/54_cli_execution`; `live/55_cli_system` (real model, positive control); `AGENTS.md` manual check 17 |
-| P3 (b) closed grammar | `unit/55_cli_matcher`; `integration/58_cli_execution` (no spawn on rejection); `integration/57_cli_registration` (registered tool rejects a bad argv before any spawn) |
-| P3 (c) child-only registration | `integration/56_cli_wiring` (unchanged `subagent` description); `integration/57_cli_registration` (parent never imports the template or registers a CLI tool); `live/53_cli_registration`; `live/55_cli_system` (provider payloads) |
-| P3 (d) fail closed | `unit/54_cli_config`; `integration/56_cli_wiring` (quarantine and dispatch refusal); `integration/57_cli_registration` (child throws at load); `integration/60_cli_scaffold`; `live/53_cli_registration`, `live/55_cli_system` (real child, exit 1); manual checks 18, 19 |
-| P3 (e) limits and margin | `unit/54_cli_config` (bounds, margin); `integration/58_cli_execution` (timeout, escalation, cap, reaping); `integration/56_cli_wiring` and `integration/60_cli_scaffold` (margin refusal); `lifecycle/14_cli_parent_death`, `lifecycle/15_cli_timeout_group`, `lifecycle/16_cli_parent_death_real_pi`; manual checks 20, 21 |
-| P3 (f) markers, no streaming | `integration/58_cli_execution` (exact marker formats, marker order, exit code/signal line); `AGENTS.md` manual check 20 |
-| P3 (g) `exec` rule | `unit/16_escape_hatch_table`, `unit/17_conflict_rule`; `integration/56_cli_wiring`, `integration/60_cli_scaffold`; manual check 18 |
-| P3 (h) scaffold both ways | `integration/60_cli_scaffold`; manual check 19 |
+| no second program | `unit/55_cli_matcher`; `integration/58_cli_execution` (literal argv, nothing else spawned); `live/54_cli_execution`; `live/55_cli_system` (real model, positive control); `AGENTS.md` manual check 17 |
+| closed grammar | `unit/55_cli_matcher`; `integration/58_cli_execution` (no spawn on rejection); `integration/57_cli_registration` (registered tool rejects a bad argv before any spawn) |
+| child-only registration | `integration/56_cli_wiring` (unchanged `subagent` description); `integration/57_cli_registration` (parent never imports the template or registers a CLI tool); `live/53_cli_registration`; `live/55_cli_system` (provider payloads) |
+| fail closed | `unit/54_cli_config`; `integration/56_cli_wiring` (quarantine and dispatch refusal); `integration/57_cli_registration` (child throws at load); `integration/60_cli_scaffold`; `live/53_cli_registration`, `live/55_cli_system` (real child, exit 1); manual checks 18, 19 |
+| limits and margin | `unit/54_cli_config` (bounds, margin); `integration/58_cli_execution` (timeout, escalation, cap, reaping); `integration/56_cli_wiring` and `integration/60_cli_scaffold` (margin refusal); `lifecycle/14_cli_parent_death`, `lifecycle/15_cli_timeout_group`, `lifecycle/16_cli_parent_death_real_pi`; manual checks 20, 21 |
+| markers, no streaming | `integration/58_cli_execution` (exact marker formats, marker order, exit code/signal line); `AGENTS.md` manual check 20 |
+| `exec` rule | `unit/16_escape_hatch_table`, `unit/17_conflict_rule`; `integration/56_cli_wiring`, `integration/60_cli_scaffold`; manual check 18 |
+| scaffold both ways | `integration/60_cli_scaffold`; manual check 19 |
 | attribution | `unit/47_cross_list`, `integration/61_cli_attribution` |
 | Appendix H re-assertions | `live/52_p3_registration`, `live/53_cli_registration` |
 | docs | `AGENTS.md` manual check 22 (doc-derived: a CLI agent written from `extensions/subagent/CLI_TOOLS.md` alone validates and runs) |
@@ -254,7 +254,7 @@ Environment variables:
 
 ## Live-model tests and skipping
 
-Tests that need a model: `live/14`, `live/15`, `live/20`, `live/21` ("live:" tests: Appendix B tests 3 and 4, run D inverted), `live/24` (e), `live/25`, `live/29` (runs C and D), and the CLI/P3 tests `live/52` to `live/55` and `lifecycle/16`. `live/07` and `live/18` also start real sessions.
+Tests that need a model: `live/14`, `live/15`, `live/20`, `live/21` ("live:" tests: Appendix B tests 3 and 4, run D inverted), `live/24` (e), `live/25`, `live/29` (runs C and D), and the CLI tests `live/52` to `live/55` and `lifecycle/16`. `live/07` and `live/18` also start real sessions.
 
 Skipping uses `hasCredentials()` in `support/live.ts`: true when a known provider variable (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `OPENROUTER_API_KEY`, `GEMINI_API_KEY`, `GOOGLE_API_KEY`, `AWS_ACCESS_KEY_ID`, `AWS_PROFILE`, `AZURE_OPENAI_API_KEY`, `MISTRAL_API_KEY`, `GROQ_API_KEY`, `XAI_API_KEY`) is non-empty, or when `auth.json` in `$PI_CODING_AGENT_DIR` (default `~/.pi/agent`) is a non-empty JSON object. Tests that need the model to attempt a write retry once with a stronger instruction (`runWithWriteAttempt`) and skip if it still does not try. Only claim a full run when credentials exist.
 
