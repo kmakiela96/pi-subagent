@@ -19,7 +19,7 @@ const CLI = cliConfig(fx.argvrec);
 const WRITE = { blockedPaths: ["src/**"] } satisfies WriteTemplateConfig;
 
 type ScaffoldEnv = HostScaffoldEnv & { ui: CommandUi };
-type ConfigStub = Pick<LoadedConfig, "forAgent">;
+type ConfigStub = Pick<LoadedConfig, "forAgent" | "base">;
 type Configs = Readonly<Record<string, unknown>>;
 
 function snapshot(dir: string): string[] {
@@ -78,7 +78,7 @@ test("CLI-only scaffold writes one tools/<tool>.cli.json and passes dispatch val
 		assert.deepEqual(fs.readdirSync(path.join(userDir, "a", "tools")), ["jira.cli.json"]);
 		const agent = discoverAgents(env.cwd, "user", path.join(env.cwd, "pi")).agents.find((x) => x.name === "a");
 		assert.ok(agent, "agent a was not discovered");
-		assert.deepEqual(await validateAgentToolConfigs(agent, {}), []);
+		assert.deepEqual(await validateAgentToolConfigs(agent, { maxDepth: 1 }), []);
 	});
 });
 
@@ -119,7 +119,7 @@ test("tool and command produce byte-identical files (P3 h), CLI-only and mixed",
 	}
 });
 
-const stubConfig = (toolIdleMs: number): ConfigStub => ({ forAgent: (): ResolvedConfig => makeResolvedConfig({ timeouts: { toolIdleMs } }) });
+const stubConfig = (toolIdleMs: number): ConfigStub => ({ forAgent: (): ResolvedConfig => makeResolvedConfig({ timeouts: { toolIdleMs } }), base: makeResolvedConfig() });
 
 const TIGHT = stubConfig(100000);
 
@@ -165,7 +165,7 @@ test("a margin that passes under the default toolIdleMs is accepted", async () =
 
 test("ScaffoldContext carries the config, so the per-agent toolIdleMs applies", async () => {
 	await withRoot(async ({ env }) => {
-		const config: ConfigStub = { forAgent: (n) => makeResolvedConfig({ timeouts: { toolIdleMs: n === "a" ? 100000 : 600000 } }) };
+		const config: ConfigStub = { forAgent: (n) => makeResolvedConfig({ timeouts: { toolIdleMs: n === "a" ? 100000 : 600000 } }), base: makeResolvedConfig() };
 		assert.equal(buildScaffoldContext({ ...env, config }).config, config);
 		assert.equal(buildScaffoldContext(env).config, undefined);
 		const spec = { ...CLI, timeoutMs: 300000 };

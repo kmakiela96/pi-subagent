@@ -157,7 +157,7 @@ test("valid request creates agent passing discovery and dispatch validation", as
 	assert.equal(agent.model, "some/model");
 	assert.equal(agent.description, "Reviews things");
 	assert.deepEqual(agent.toolConfigs, ["write"]);
-	assert.deepEqual(await validateAgentToolConfigs(agent), []);
+	assert.deepEqual(await validateAgentToolConfigs(agent, { maxDepth: 1 }), []);
 });
 
 test("project scope writes under the project agents dir", async () => {

@@ -8,13 +8,24 @@ import type { AgentDefinition } from "../agents/discovery.ts";
 import { readSystemPrompt } from "../agents/discovery.ts";
 import { parseChildEvent } from "./child-event.ts";
 import type { ResolvedConfig } from "../shared/config.ts";
-import { capText, emptyUsage } from "./output.ts";
-import type { DisplayItem, TaskRequest, TaskResult, TaskStatus } from "../shared/types.ts";
-import { PARENT_PID_ENV, SESSIONS_FILE_NAME, TAG_ENV, TEMP_DIR_ENV } from "../shared/env.ts";
+import { capText } from "./output.ts";
+import { addMessageUsage, combineUsage, nestedEntry, type NestedCall, type UsagePhase } from "./usage.ts";
+import { emptyUsage, markIncomplete, type DisplayItem, type TaskRequest, type TaskResult, type TaskStatus } from "../shared/types.ts";
+import { NESTING_ENV, PARENT_PID_ENV, SESSIONS_FILE_NAME, TAG_ENV, TEMP_DIR_ENV } from "../shared/env.ts";
+import { DISPATCHER_TOOL } from "../shared/names.ts";
+import { deadlineBounds, effectiveDepth } from "../policy/depth.ts";
+import { mustRefuseForToolIdle, toolIdleTooSmallMessage } from "../policy/heartbeat.ts";
+import { type BudgetHandle, encodeNestingContext, type RestrictionProfile } from "../shared/nesting.ts";
+import { buildChildContext, type DispatchNesting } from "./nesting-context.ts";
+import { effectiveModel } from "./effective-model.ts";
+import { snapshotProfile } from "./nesting-profile.ts";
+import { confirmChildProfile } from "./privilege-edge.ts";
+import { acquireSlot, DEADLINE_WHILE_QUEUED, type BudgetAccess, childBudgetHandle } from "./budget-access.ts";
+import type { Lease } from "../process/budget-port.ts";
 import { trackChild, trackTempDir, untrackChild, untrackTempDir } from "../process/lifecycle.ts";
 import { type BudgetName, isSupportedPlatform, POSIX_ONLY_MESSAGE, terminateGroup, Watchdog } from "../process/watchdog.ts";
 import { buildExtensionArgs, childEnv, type PiInvocation, wrapTask } from "./invocation.ts";
-import { type ResourceResolution, resolveCwd, resolveResources } from "./resources.ts";
+import { projectCodeRestricted, type ResourceResolution, resolveCwd, resolveResources } from "./resources.ts";
 import type { Attribution } from "../policy/cross-list.ts";
 import { cliBinaries, computeProvenance, serializeToolProvenance } from "./provenance.ts";
 import { errorMessage } from "../shared/errors.ts";
@@ -76,6 +87,9 @@ export interface RunOptions {
 	validatedTemplateTools?: readonly string[];
 	attributions?: Readonly<Record<string, Attribution>>;
 	knownExtensionTools?: Readonly<Record<string, readonly string[]>>;
+	nesting?: DispatchNesting;
+	checkedProfile?: RestrictionProfile;
+	budget?: BudgetAccess;
 }
 function finalTextOf(items: DisplayItem[]): string {
 	for (let i = items.length - 1; i >= 0; i--) {
@@ -112,6 +126,39 @@ export interface SelfPaths {
 	resolvesToSelf: (p: string) => boolean;
 	runtimePath: string;
 	guardPath: string;
+	dispatcherPath: string;
+}
+
+type NestingEnvResult = { readonly ok: true; readonly value: string } | { readonly ok: false; readonly error: string };
+
+function childNestingEnv(
+	opts: RunOptions,
+	nesting: DispatchNesting,
+	input: { readonly depth: number; readonly tag: string; readonly now: number; readonly model: string | null; readonly viaAllowlist: boolean; readonly profile: RestrictionProfile | undefined; readonly budget: BudgetHandle | null },
+): NestingEnvResult {
+	try {
+		return {
+			ok: true,
+			value: encodeNestingContext(
+				buildChildContext({
+					nesting,
+					effectiveDepth: input.depth,
+					parentPid: process.pid,
+					tag: input.tag,
+					deadline: deadlineBounds(
+						{ batchDeadline: opts.batchDeadline ?? input.now + opts.config.timeouts.batchAbsoluteMs, spawnAt: input.now },
+						{ toolAbsoluteMs: opts.config.timeouts.toolAbsoluteMs, ownBatchMs: opts.config.timeouts.batchAbsoluteMs },
+					),
+					toolIdleMs: opts.config.timeouts.toolIdleMs,
+					viaAllowlist: input.viaAllowlist,
+					profile: input.profile ?? snapshotProfile(opts.agent, input.model),
+					budget: input.budget,
+				}),
+			),
+		};
+	} catch (e) {
+		return { ok: false, error: `agent "${opts.agent.name}": could not build the nesting context for the child, so it was not spawned (${errorMessage(e)})` };
+	}
 }
 
 export async function runTask(opts: RunOptions, self: SelfPaths): Promise<TaskResult> {
@@ -119,6 +166,7 @@ export async function runTask(opts: RunOptions, self: SelfPaths): Promise<TaskRe
 	try {
 		return await runTaskUnguarded(opts, self);
 	} catch (e) {
+		opts.result.usage = markIncomplete(opts.result.usage);
 		return finish(opts.result, { status: "failed", error: errorMessage(e), startedAt });
 	}
 }
@@ -149,14 +197,16 @@ async function runTaskUnguarded(opts: RunOptions, self: SelfPaths): Promise<Task
 		});
 	}
 
-	const cwdRes = resolveCwd(request.cwd, opts.parentCwd, config);
+	const containment = opts.nesting?.containment ?? { kind: "top-level" as const };
+	const cwdRes = resolveCwd(request.cwd, opts.parentCwd, config, containment);
 	if (!cwdRes.ok) return finish(result, { status: "failed", error: cwdRes.error, startedAt });
 	result.cwd = cwdRes.cwd;
 	result.viaAllowlist = cwdRes.viaAllowlist;
 
+	const restrictedCode = projectCodeRestricted(cwdRes, opts.nesting);
 	let resources: ResourceResolution;
 	try {
-		resources = await resolveResources(agent, cwdRes.cwd, opts.agentDir, self.resolvesToSelf, { viaAllowlist: cwdRes.viaAllowlist });
+		resources = await resolveResources(agent, cwdRes.cwd, opts.agentDir, self.resolvesToSelf, { viaAllowlist: restrictedCode });
 	} catch (e) {
 		return finish(result, { status: "failed", error: `resource resolution failed: ${errorMessage(e)}`, startedAt });
 	}
@@ -176,13 +226,13 @@ async function runTaskUnguarded(opts: RunOptions, self: SelfPaths): Promise<Task
 	result.provenanceNotes = provenance.notes;
 	result.envPins = provenance.envPins;
 
-	const forcedNoContextFiles = agent.contextFiles && cwdRes.viaAllowlist;
+	const forcedNoContextFiles = agent.contextFiles && restrictedCode;
 	result.forcedNoContextFiles = forcedNoContextFiles;
 	const allowContextFiles = agent.contextFiles && !forcedNoContextFiles;
 
-	const model = request.model ?? agent.model ?? opts.fallbackModel;
-	result.model = model;
-	if (model !== undefined && (model.trim() === "" || model.startsWith("-"))) {
+	const model = effectiveModel({ request: request.model, agent: agent.model, fallback: opts.fallbackModel });
+	if (model !== null) result.model = model;
+	if (model !== null && (model.trim() === "" || model.startsWith("-"))) {
 		return finish(result, {
 			status: "failed",
 			error: `agent "${agent.name}": model "${model}" is invalid (must be non-empty and must not start with "-"). Not spawned.`,
@@ -206,7 +256,11 @@ async function runTaskUnguarded(opts: RunOptions, self: SelfPaths): Promise<Task
 	if (!allowContextFiles) args.push("--no-context-files");
 	if (model) args.push("--model", model);
 
-	if (agent.tools.length > 0) args.push("--tools", agent.tools.join(","));
+	const declaredDepth = agent.depth.kind === "valid" ? agent.depth.value : 0;
+	const childDepth = opts.nesting ? effectiveDepth(declaredDepth, opts.nesting.receivedDepth) : 0;
+	const mayDispatch = childDepth > 0 && agent.tools.includes(DISPATCHER_TOOL);
+	const childTools = mayDispatch ? agent.tools : agent.tools.filter((t) => t !== DISPATCHER_TOOL);
+	if (childTools.length > 0) args.push("--tools", childTools.join(","));
 	else args.push("--no-tools");
 	let hasToolsDir = false;
 	try {
@@ -241,6 +295,7 @@ async function runTaskUnguarded(opts: RunOptions, self: SelfPaths): Promise<Task
 		...buildExtensionArgs({
 			runtimePath: templateBacked ? runtimePath : null,
 			guardPath: self.guardPath,
+			dispatcherPath: mayDispatch ? self.dispatcherPath : null,
 			extensionPaths: resources.extensionPaths,
 		}),
 	);
@@ -248,8 +303,20 @@ async function runTaskUnguarded(opts: RunOptions, self: SelfPaths): Promise<Task
 
 	let tempDir: string | null = null;
 	let watchdog = null as Watchdog | null;
+	let lease: Lease | null = null;
+	let childPid: number | undefined;
+	let childTag: string | undefined;
 
 	try {
+		if (mustRefuseForToolIdle({ effectiveDepth: childDepth, holdsDispatcher: agent.tools.includes(DISPATCHER_TOOL), toolIdleMs: config.timeouts.toolIdleMs })) {
+			return finish(result, { status: "failed", error: toolIdleTooSmallMessage(agent.name, config.timeouts.toolIdleMs), startedAt });
+		}
+		const slot = await acquireSlot(opts.budget, childDepth, agent.name, opts.signal, opts.batchDeadline);
+		if (!slot.ok) return finish(result, { status: slot.status, error: slot.error, startedAt });
+		lease = slot.lease;
+		if (opts.batchDeadline !== undefined && Date.now() >= opts.batchDeadline) {
+			return finish(result, { status: "timeout:batchAbsoluteMs", error: DEADLINE_WHILE_QUEUED, startedAt });
+		}
 		tempDir = await makeTempDir();
 		const body = readSystemPrompt(agent).trim();
 		if (body) {
@@ -258,15 +325,31 @@ async function runTaskUnguarded(opts: RunOptions, self: SelfPaths): Promise<Task
 			args.push("--append-system-prompt", tmp.file);
 		}
 
+		const tag = `${process.pid}-${randomUUID()}`;
+		childTag = tag;
+		const childBudget = mayDispatch && opts.nesting ? await childBudgetHandle(opts.budget, agent.name) : null;
+		if (childBudget && !childBudget.ok) return finish(result, { status: "failed", error: childBudget.error, startedAt });
+		const nestingResult = mayDispatch && opts.nesting ? childNestingEnv(opts, opts.nesting, { depth: childDepth, tag, now: Date.now(), model, viaAllowlist: cwdRes.viaAllowlist, profile: opts.checkedProfile, budget: childBudget?.handle ?? null }) : undefined;
+		if (nestingResult && !nestingResult.ok) return finish(result, { status: "failed", error: nestingResult.error, startedAt });
+		const nestingEnv = nestingResult?.value;
+		if (opts.nesting && opts.nesting.containment.kind === "inherited") {
+			const confirmation = confirmChildProfile({ agent, model, parent: opts.nesting.parentProfile, checked: opts.checkedProfile });
+			if (confirmation.kind === "refused") return finish(result, { status: "failed", error: confirmation.message, startedAt });
+		}
+
 		let sawMessageStart = false;
 		let timedOutBudget: BudgetName | null = null;
 		let aborted = false;
 		let retained = "";
 		let lastAssistantError: string | null = null;
 		let spawnError: string | null = null;
+		let ownUsage = emptyUsage();
+		const nestedCalls = new Map<string, NestedCall>();
+		const settleUsage = (o: UsagePhase): void => {
+			result.usage = combineUsage(ownUsage, nestedCalls.values(), o);
+		};
 
 		const exitCode = await new Promise<number | null>((resolve) => {
-			const tag = `${process.pid}-${randomUUID()}`;
 			const child = spawn(opts.invocation.command, args, {
 				cwd: cwdRes.cwd,
 				shell: false,
@@ -278,11 +361,13 @@ async function runTaskUnguarded(opts: RunOptions, self: SelfPaths): Promise<Task
 					[PARENT_PID_ENV]: String(process.pid),
 					[TAG_ENV]: tag,
 					...(tempDir ? { [TEMP_DIR_ENV]: tempDir } : {}),
+					...(nestingEnv !== undefined ? { [NESTING_ENV]: nestingEnv } : {}),
 				},
 			});
 
 			let killBackstop: NodeJS.Timeout | null = null;
 			const pid = child.pid;
+			childPid = pid;
 			if (pid) trackChild(pid, tag, tempDir ? path.join(tempDir, SESSIONS_FILE_NAME) : undefined);
 			let settled = false;
 			const done = (code: number | null) => {
@@ -299,6 +384,7 @@ async function runTaskUnguarded(opts: RunOptions, self: SelfPaths): Promise<Task
 				}
 			};
 
+			result.lastEventAt = Date.now();
 			watchdog = new Watchdog(config.timeouts, (budget) => {
 				timedOutBudget = budget;
 				kill();
@@ -423,6 +509,12 @@ async function runTaskUnguarded(opts: RunOptions, self: SelfPaths): Promise<Task
 
 				if (event.type === "message_start") sawMessageStart = true;
 
+				if (event.nested) {
+					const [key, call] = nestedEntry(event.nested);
+					nestedCalls.set(key, call);
+					settleUsage({ phase: "running" });
+				}
+
 				if (event.type === "tool_execution_start") {
 					pushDisplay({ type: "toolCall", name: event.toolName ?? "", args: event.args ?? {} });
 					opts.onUpdate?.();
@@ -441,16 +533,8 @@ async function runTaskUnguarded(opts: RunOptions, self: SelfPaths): Promise<Task
 				if (event.type === "message_end" && event.message) {
 					const msg = event.message;
 					if (msg.role === "assistant") {
-						result.usage.turns++;
-						const u = msg.usage;
-						if (u) {
-							result.usage.input += u.input || 0;
-							result.usage.output += u.output || 0;
-							result.usage.cacheRead += u.cacheRead || 0;
-							result.usage.cacheWrite += u.cacheWrite || 0;
-							result.usage.cost += u.cost?.total || 0;
-							result.usage.contextTokens = u.totalTokens || result.usage.contextTokens;
-						}
+						ownUsage = addMessageUsage(ownUsage, msg.usage);
+						settleUsage({ phase: "running" });
 						if (!result.model && msg.model) result.model = msg.model;
 						if (msg.errorMessage) result.error = msg.errorMessage;
 						lastAssistantError = msg.stopReason === "error" || msg.errorMessage ? (msg.errorMessage ?? "model request failed (stopReason: error)") : null;
@@ -555,13 +639,21 @@ async function runTaskUnguarded(opts: RunOptions, self: SelfPaths): Promise<Task
 		else if (!sawMessageStart) status = "load-failure";
 		else status = "failed";
 
+		const ranToCompletion = status === "ok" || (status === "failed" && exitCode === 0 && spawnError === null);
+		settleUsage({ phase: "ended", abnormal: !ranToCompletion });
 		return finish(result, { status, exitCode, startedAt });
 	} catch (e) {
+		result.usage = markIncomplete(result.usage);
 		return finish(result, { status: "failed", error: errorMessage(e), startedAt });
 	} finally {
 
 		watchdog?.stop();
-		cleanupTemp(tempDir);
+		try {
+			if (lease && childPid) await terminateGroup(childPid, undefined, childTag).catch(() => undefined);
+		} finally {
+			lease?.release();
+			cleanupTemp(tempDir);
+		}
 	}
 }
 

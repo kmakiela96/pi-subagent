@@ -18,6 +18,8 @@ export const SRC_FILES = {
   ESCAPE_HATCHES: "policy/escape-hatches.ts",
   CONFLICT_RULE: "policy/conflict-rule.ts",
   TREE: "process/tree.ts",
+  BUDGET_OWNER: "process/budget-owner.ts",
+  NESTING: "shared/nesting.ts",
   LIFECYCLE: "process/lifecycle.ts",
   WATCHDOG: "process/watchdog.ts",
   AGENTS: "agents/discovery.ts",
@@ -54,6 +56,8 @@ export const CONFIG = SRC(SRC_FILES.CONFIG);
 export const ESCAPE_HATCHES = SRC(SRC_FILES.ESCAPE_HATCHES);
 export const CONFLICT_RULE = SRC(SRC_FILES.CONFLICT_RULE);
 export const TREE = SRC(SRC_FILES.TREE);
+export const BUDGET_OWNER = SRC(SRC_FILES.BUDGET_OWNER);
+export const NESTING = SRC(SRC_FILES.NESTING);
 export const LIFECYCLE = SRC(SRC_FILES.LIFECYCLE);
 export const WATCHDOG = SRC(SRC_FILES.WATCHDOG);
 export const AGENTS = SRC(SRC_FILES.AGENTS);

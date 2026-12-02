@@ -26,6 +26,7 @@ export interface ExtensionIdentity {
 
 export type ToolProvenance =
 	| { kind: "builtin" }
+	| { kind: "dispatcher" }
 	| { kind: "template" }
 	| { kind: "cli"; binary?: string }
 	| { kind: "unattributed" }

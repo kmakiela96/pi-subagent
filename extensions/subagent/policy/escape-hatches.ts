@@ -1,3 +1,4 @@
+import { DISPATCHER_TOOL } from "../shared/names.ts";
 import { globToRegExp, normalizePath } from "../shared/paths.ts";
 export type Capability = "read" | "write" | "search" | "list" | "index" | "exec";
 
@@ -39,7 +40,7 @@ export const CAPABILITY_TOOLS: Readonly<Record<Capability, readonly string[]>> =
 
 export const UNIVERSAL_HATCHES: readonly string[] = EXEC_HATCHES;
 
-export type HatchKind = "universal" | "write" | "index" | "extension" | "unclassified";
+export type HatchKind = "universal" | "write" | "index" | "extension" | "dispatcher" | "unclassified";
 
 export interface Classification {
 	tool: string;
@@ -67,6 +68,7 @@ export function classifiedToolNames(knownExtensionTools: Readonly<Record<string,
 	const names = new Set<string>(UNIVERSAL_HATCHES);
 	for (const tools of Object.values(CAPABILITY_TOOLS)) for (const t of tools) names.add(t);
 	for (const tools of Object.values(knownExtensionTools)) for (const t of tools) names.add(t);
+	names.add(DISPATCHER_TOOL);
 	return names;
 }
 
@@ -88,6 +90,14 @@ export function classifyTool(tool: string, ctx: ClassifyContext): Classification
 			kind: "index",
 			capability: "index",
 			reason: `${tool} is a write escape hatch: build/clean create and delete .ck`,
+		};
+	}
+	if (tool === DISPATCHER_TOOL) {
+		return {
+			...base,
+			hatch: false,
+			kind: "dispatcher",
+			reason: `${tool} is the dispatcher; the children it starts carry their own restrictions`,
 		};
 	}
 	for (const cap of Object.keys(CAPABILITY_TOOLS) as Capability[]) {

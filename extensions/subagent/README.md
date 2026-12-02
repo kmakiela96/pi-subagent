@@ -54,6 +54,7 @@ tools: [read, ls, grep, find]                    # or: tools: read, ls, grep, fi
 skills: [ck]                                     # names, resolved to paths
 extensions: [ck-pi-extension, pi-fff]            # names, re-added explicitly
 contextFiles: false                              # default; see below
+depth: 0                                         # optional; 0/absent: cannot dispatch; 1: needs the subagent tool, no shell-like tool
 ---
 
 You are a code reviewer. Report findings, do not change files.
@@ -251,6 +252,9 @@ normal and yields the defaults, an existing but invalid file is a hard error):
   "retainedBytesPerTask": 8388608,
   "maxConcurrency": 4,
   "maxTasks": 8,
+  "maxDepth": 1,
+  "maxLiveSessions": 8,
+  "leafReserve": 2,
   "cwdAllowlist": [],
   "knownExtensionTools": { "npm:@ff-labs/pi-fff": ["grep", "find", "multi_grep"] },
   "agents": { "qa-engineer": { "timeouts": { "toolAbsoluteMs": 300000 } } }
@@ -258,6 +262,9 @@ normal and yields the defaults, an existing but invalid file is a hard error):
 ```
 
 - Resolution order: built-in default → this file → `agents.<name>`.
+- An agent that lists the `subagent` tool without a `depth` above 0 is refused (quarantined).
+- `maxDepth` (0 or 1, default 1) is global only, not overridable per agent: an agent whose `depth` exceeds it is quarantined. Nested dispatch is described in [NESTING.md](NESTING.md).
+- `maxLiveSessions` (integer ≥ 1, default 8) caps the pi sessions live at once across the whole nested tree; `leafReserve` (integer ≥ 0, default 2) keeps that many of them for leaf sessions so waiting dispatchers cannot starve progress. `leafReserve` must be smaller than `maxLiveSessions`, otherwise the configuration is rejected. Both are global only, fixed once at the top level, and distinct from the per-call `maxConcurrency`. They apply only when some agent has `depth` above 0 (and `maxDepth` is above 0); then tasks wait for a slot instead of failing, and their timeouts start only once they run. Engagement is decided per dispatch from the agents discovered at that moment, while the coordinator is sized once, at its first start in the process: a later change of these values is ignored until the session restarts. An agent with `depth` above 0 that shows up in a later dispatch turns the cap on from then on; sessions started earlier are not counted. A slot is released only once the child has exited, its pipes are drained and its process group is gone.
 - `knownExtensionTools` maps an `extensions:` entry (exactly as written in
   `AGENT.md`) to the tool names it provides; see the previous section. It has no
   built-in default.
@@ -376,3 +383,18 @@ an *ancestor* `AGENTS.md`), an explicit `--tools` re-admits a built-in that
 name, and a terminated child's whole process group is reaped. For CLI tools
 (measured on pi 1.5.0, SPEC Appendix H): a new tool name is governed by the
 `--tools` allowlist, and its description reaches only the tool entry.
+
+## Nested dispatch never escalates privilege
+
+When an agent with `depth` above 0 dispatches its own children, every restriction a child carries must be identical to or stricter than the dispatching agent's, otherwise the whole dispatch is refused before anything starts (the message names the agent, the dimension and the offending value). Nothing is narrowed silently. The top-level session is unaffected.
+
+- Tools: the child's tools must be a subset of the dispatcher's (the dispatcher tool itself is ignored: children of a nested dispatcher are leaves and never get it).
+- Restricted writes: where the dispatcher blocks paths for a tool, the child must block every one of those strings (literal comparison; `./src/**` does not stand in for `src/**`).
+- CLI tools: same resolved binary (both must be absolute paths to existing files; a bare, relative or unresolvable binary is refused); each subcommand path, flag (with the same type) and positional range must be within the dispatcher's, `--` only if the dispatcher accepts it, and no limit (`timeoutMs`, `maxOutputBytes`, `killGraceMs`, `timeoutSlackMs`) looser.
+- Project trust: inherited. An untrusted dispatcher cannot run project agents; nested dispatchers never prompt.
+- cwd containment: the top-level root is inherited; a nested dispatcher has no `cwdAllowlist`, and its children must run inside the root. If the dispatcher was admitted through an allowlist, its children get no context files and no project code.
+- Timeouts: the parent's deadline wins. The deadline passed to a dispatching child is the earliest of the dispatcher's batch deadline, spawn time plus the child's `toolAbsoluteMs` (the parent's limit on the child's in-flight `subagent` call) and spawn time plus the child's own `batchAbsoluteMs`, minus a margin (the smaller of 5 s and a tenth of the time left). A nested dispatcher's batch deadline is also capped by it, and tasks still queued for a slot when it arrives are refused (`timeout:batchAbsoluteMs`, "not started: … while the task was still waiting for a live-session slot"), never carried past it. A dispatching child sends a small fixed heartbeat (every quarter of its `toolIdleMs`, at most 15 s) so waiting for slots or quiet children is not mistaken for idleness; it resets only idle timers, never absolute ones. An agent with `depth` above 0 therefore needs `toolIdleMs` of at least 2000 ms, otherwise its dispatch is refused.
+- Skills and extensions: subsets of the dispatcher's.
+- Model: the model the child will actually run with (task override, then the agent's, then the session's) must equal the dispatcher's; if nothing declares one and the session's differs, the dispatch is refused.
+- A child or profile that cannot be compared is refused. The checked profile is re-read and re-checked immediately before each spawn; a tool or CLI JSON change after the check refuses that child. (The child process still loads its own configuration from disk afterwards; that window is not closed.)
+

@@ -147,10 +147,11 @@ function toOnceResult(out: AgentToolResult<SubagentDetails>): Pick<DispatchOnceR
 export interface DispatchOnceExtras {
   readonly signal?: AbortSignal;
   readonly onUpdate?: NonNullable<Parameters<SubagentTool["execute"]>[3]>;
+  readonly overlay?: Readonly<Record<string, string>>;
 }
 
-export async function dispatchOnce(env: DispatchEnv, params: SubagentParams, ctx: FakeCtxOptions = {}, { signal, onUpdate }: DispatchOnceExtras = {}): Promise<DispatchOnceResult> {
-  const overlay = fakePiOverlay(env);
+export async function dispatchOnce(env: DispatchEnv, params: SubagentParams, ctx: FakeCtxOptions = {}, { signal, onUpdate, overlay: extraOverlay }: DispatchOnceExtras = {}): Promise<DispatchOnceResult> {
+  const overlay = fakePiOverlay(env, extraOverlay);
   return withEnv(overlay, async () => {
     const api = await loadExtension();
     const tool = requireTool(api.state);

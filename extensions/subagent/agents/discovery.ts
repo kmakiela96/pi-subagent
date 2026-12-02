@@ -9,6 +9,10 @@ import { mainWorktreeRoot } from "../shared/paths.ts";
 export type AgentScope = "user" | "project" | "both";
 export type AgentSource = "user" | "project";
 
+export type AgentDepth =
+	| { readonly kind: "valid"; readonly value: number }
+	| { readonly kind: "invalid"; readonly problem: string };
+
 export interface AgentDefinition {
 
 	name: string;
@@ -18,6 +22,7 @@ export interface AgentDefinition {
 	skills: string[];
 	extensions: string[];
 
+	readonly depth: AgentDepth;
 	contextFiles: boolean;
 	source: AgentSource;
 	dir: string;
@@ -47,6 +52,7 @@ type AgentFrontmatter = {
 	skills?: unknown;
 	extensions?: unknown;
 	contextFiles?: unknown;
+	depth?: unknown;
 };
 
 export { parseList };
@@ -81,6 +87,13 @@ function listToolConfigs(dir: string): { toolConfigs: string[]; cliConfigs: stri
 		toolConfigs: listing.entries.map((e) => e.tool),
 		cliConfigs: listing.cliEntries.map((e) => e.tool),
 	};
+}
+
+function parseDepth(present: boolean, raw: unknown): AgentDepth {
+	if (!present) return { kind: "valid", value: 0 };
+	return typeof raw === "number" && Number.isInteger(raw) && raw >= 0
+		? { kind: "valid", value: raw }
+		: { kind: "invalid", problem: `invalid frontmatter field depth: must be a non-negative integer, got ${JSON.stringify(raw)}` };
 }
 
 function loadOne(dir: string, source: AgentSource, diagnostics: AgentDiagnostic[]): AgentDefinition | null {
@@ -162,6 +175,8 @@ function loadOne(dir: string, source: AgentSource, diagnostics: AgentDiagnostic[
 		return null;
 	}
 
+	const depth = parseDepth("depth" in frontmatter, frontmatter.depth);
+
 	const declaredModel = typeof frontmatter.model === "string" && frontmatter.model.trim() ? frontmatter.model.trim() : undefined;
 	if (declaredModel !== undefined && declaredModel.startsWith("-")) {
 		diagnostics.push({
@@ -180,6 +195,7 @@ function loadOne(dir: string, source: AgentSource, diagnostics: AgentDiagnostic[
 		tools: lists.tools,
 		skills: lists.skills,
 		extensions: lists.extensions,
+		depth,
 		contextFiles: cf === true,
 		source,
 		dir,

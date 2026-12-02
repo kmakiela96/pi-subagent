@@ -8,6 +8,7 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import type { AgentDefinition } from "../agents/discovery.ts";
 import { localSkillDirs } from "../agents/discovery.ts";
+import { type Containment, type CwdFailure, renderCwdFailure } from "../policy/containment.ts";
 import type { ResolvedConfig } from "../shared/config.ts";
 import type { ExtensionIdentity, PackageIdentity } from "./provenance.ts";
 import { containmentRoot, isWithin, realpath } from "../shared/paths.ts";
@@ -20,29 +21,37 @@ function isPathSafeName(name: string): boolean {
 
 export type CwdResolution =
 	| { ok: true; cwd: string; viaAllowlist: boolean }
-	| { ok: false; error: string };
+	| { ok: false; error: string; failure: CwdFailure };
 
-export function resolveCwd(requested: string | undefined, parentCwd: string, cfg: ResolvedConfig): CwdResolution {
-	const root = containmentRoot(parentCwd);
-	if (!requested) return { ok: true, cwd: realpath(parentCwd), viaAllowlist: false };
+const refuse = (failure: CwdFailure): CwdResolution => ({ ok: false, error: renderCwdFailure(failure), failure });
+
+export function resolveCwd(requested: string | undefined, parentCwd: string, cfg: ResolvedConfig, containment: Containment): CwdResolution {
+	const inherited = containment.kind === "inherited";
+	const root = containment.kind === "inherited" ? realpath(containment.root) : containmentRoot(parentCwd);
+	const outside = (cwd: string): CwdResolution => refuse({ kind: "outside-root", scope: containment.kind, cwd, root });
+	if (!requested) {
+		const own = realpath(parentCwd);
+		return inherited && !isWithin(root, own) ? outside(own) : { ok: true, cwd: own, viaAllowlist: false };
+	}
 
 	const abs = path.isAbsolute(requested) ? requested : path.resolve(parentCwd, requested);
-	if (!fs.existsSync(abs)) return { ok: false, error: `cwd does not exist: ${abs}` };
+	if (!fs.existsSync(abs)) return refuse({ kind: "missing", cwd: abs });
 	const resolved = realpath(abs);
-	if (!fs.statSync(resolved).isDirectory()) return { ok: false, error: `cwd is not a directory: ${resolved}` };
+	if (!fs.statSync(resolved).isDirectory()) return refuse({ kind: "not-a-directory", cwd: resolved });
 
 	if (isWithin(root, resolved)) return { ok: true, cwd: resolved, viaAllowlist: false };
 
-	for (const entry of cfg.cwdAllowlist) {
-		if (isWithin(entry, resolved)) return { ok: true, cwd: resolved, viaAllowlist: true };
+	if (!inherited) {
+		for (const entry of cfg.cwdAllowlist) {
+			if (isWithin(entry, resolved)) return { ok: true, cwd: resolved, viaAllowlist: true };
+		}
 	}
 
-	return {
-		ok: false,
-		error:
-			`cwd ${resolved} is outside the containment root ${root}. ` +
-			`Only an entry in cwdAllowlist (in the user-level subagent.json) may widen this.`,
-	};
+	return outside(resolved);
+}
+
+export function projectCodeRestricted(cwd: { readonly viaAllowlist: boolean }, nesting: { readonly restrictedByAllowlist: boolean } | undefined): boolean {
+	return cwd.viaAllowlist || nesting?.restrictedByAllowlist === true;
 }
 
 export interface ResourceResolution {
@@ -215,7 +224,7 @@ export async function resolveResources(
 	for (const name of agent.extensions) {
 		if (name.toLowerCase() === SELF_EXTENSION_NAME) {
 			errors.push(
-				`extension "${name}" is this dispatcher itself; recursive dispatch is out of scope and is rejected explicitly`,
+				`extension "${name}" is this dispatcher itself; it cannot be listed in extensions: (the harness loads it when the agent's depth allows). Ways forward: remove "${name}" from extensions:, and use depth: 1 with the "subagent" tool if the agent should dispatch`,
 			);
 			continue;
 		}

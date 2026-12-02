@@ -34,7 +34,6 @@ function grepSource(t: TestContext, parentEnv: Readonly<Record<string, string>>,
 		const out = path.join(dir, "out.json");
 		fs.writeFileSync(probe, `import * as fs from "node:fs";\nexport default function (pi) {\n  pi.on("session_start", async () => {\n    fs.writeFileSync(${JSON.stringify(out)}, JSON.stringify(pi.getAllTools().map((x) => ({ name: x.name, path: x.sourceInfo.path }))));\n    setTimeout(() => process.exit(0), 50);\n  });\n}\n`);
 		const env = childEnv({ ...process.env, ...parentEnv }, pins);
-		for (const k of ["PI_SUBAGENT_PARENT_PID", "PI_SUBAGENT_TEMP_DIR", "PI_SUBAGENT_TAG", "PI_SUBAGENT_DIR"]) delete env[k];
 		const r = spawnSync("pi", ["-p", "--no-session", "--no-extensions", "-e", fffEntry, "-e", probe, "hi"], { env, encoding: "utf8", timeout: 60_000, stdio: ["ignore", "pipe", "pipe"] });
 		if (!fs.existsSync(out)) {
 			t.skip(`pi could not run the probe (${r.error?.message ?? r.status})`);

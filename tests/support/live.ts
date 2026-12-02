@@ -3,6 +3,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { RUNTIME, REGISTRY } from "./src.ts";
+import { AGENT_DIR_ENV, NESTING_ENV, PARENT_PID_ENV, PI_BIN_ENV, SUBAGENT_ENV_PREFIX, TAG_ENV, TEMP_DIR_ENV } from "../../extensions/subagent/shared/env.ts";
 
 const PROVIDER_ENV_KEYS = [
   "ANTHROPIC_API_KEY", "OPENAI_API_KEY", "OPENROUTER_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY",
@@ -51,9 +52,11 @@ export default createRuntime(createTemplateResolver(${JSON.stringify(tpl)}));
   return probe;
 }
 
-export const SUBAGENT_ENV_SCRUB = {
-  PI_SUBAGENT_PARENT_PID: undefined,
-  PI_SUBAGENT_TEMP_DIR: undefined,
-  PI_SUBAGENT_TAG: undefined,
-  PI_SUBAGENT_DIR: undefined,
-} as const satisfies Readonly<Record<string, undefined>>;
+const ALWAYS_SCRUBBED = [PARENT_PID_ENV, TEMP_DIR_ENV, TAG_ENV, NESTING_ENV, AGENT_DIR_ENV] as const;
+
+export function subagentEnvScrub(env: NodeJS.ProcessEnv = process.env): Readonly<Record<string, undefined>> {
+  const names = new Set<string>([...ALWAYS_SCRUBBED, ...Object.keys(env).filter((k) => k.startsWith(SUBAGENT_ENV_PREFIX) && k !== PI_BIN_ENV)]);
+  return Object.fromEntries([...names].map((k): [string, undefined] => [k, undefined]));
+}
+
+export const SUBAGENT_ENV_SCRUB: Readonly<Record<string, undefined>> = subagentEnvScrub();

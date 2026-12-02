@@ -70,6 +70,7 @@ function resolvesToSelfFile(p: string): boolean {
 }
 
 export const RUNTIME_PATH = path.join(path.dirname(fileURLToPath(import.meta.url)), "subagent-runtime.ts");
+export const DISPATCHER_ENTRY_PATH = path.join(path.dirname(fileURLToPath(import.meta.url)), "index.ts");
 export const PARENT_GUARD_PATH = path.join(path.dirname(fileURLToPath(import.meta.url)), "parent-guard.ts");
 
 export async function resolveResources(
@@ -82,7 +83,7 @@ export async function resolveResources(
 }
 
 export async function runTaskWithSelf(opts: RunOptions): Promise<TaskResult> {
-	return runTaskWith(opts, { resolvesToSelf, runtimePath: RUNTIME_PATH, guardPath: PARENT_GUARD_PATH });
+	return runTaskWith(opts, { resolvesToSelf, runtimePath: RUNTIME_PATH, guardPath: PARENT_GUARD_PATH, dispatcherPath: DISPATCHER_ENTRY_PATH });
 }
 
 export const runTask = runTaskWithSelf;

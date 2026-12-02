@@ -76,10 +76,6 @@ export function capText(text: string, capBytes: number, opts?: { trailingNotice?
 	return { text: out, truncated: true, omittedBytes: Math.max(0, total - Buffer.byteLength(out, "utf8")) };
 }
 
-export function emptyUsage(): UsageStats {
-	return { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0, contextTokens: 0, turns: 0 };
-}
-
 export function formatTokens(count: number): string {
 	if (count < 1000) return count.toString();
 	if (count < 10_000) return `${(count / 1000).toFixed(1)}k`;
@@ -97,6 +93,7 @@ export function formatUsage(usage: UsageStats, model?: string): string {
 	if (usage.cost) parts.push(`$${usage.cost.toFixed(4)}`);
 	if (usage.contextTokens > 0) parts.push(`ctx:${formatTokens(usage.contextTokens)}`);
 	if (model) parts.push(model);
+	if (usage.incomplete) parts.push("(incomplete: a child ended abnormally, so this undercounts)");
 	return parts.join(" ");
 }
 

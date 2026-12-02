@@ -32,6 +32,7 @@ export interface AgentSpec {
   readonly extensions?: readonly string[];
   readonly model?: string;
   readonly contextFiles?: boolean;
+  readonly depth?: number;
   readonly body?: string;
   readonly toolConfigs?: Readonly<Record<string, WriteTemplateConfig | RawJson>>;
   readonly cliConfigs?: Readonly<Record<string, CliConfigInput | RawJson>>;
@@ -106,6 +107,7 @@ function specFrontmatter(spec: AgentSpec): string {
     spec.skills?.length ? `skills: [${spec.skills.join(", ")}]` : null,
     spec.extensions?.length ? `extensions: [${spec.extensions.join(", ")}]` : null,
     spec.contextFiles ? "contextFiles: true" : null,
+    spec.depth !== undefined ? `depth: ${spec.depth}` : null,
     spec.model ? `model: ${JSON.stringify(spec.model)}` : null,
     spec.extraFrontmatter ? renderFrontmatterEntries(spec.extraFrontmatter) || null : null,
   ];
@@ -136,6 +138,7 @@ export function agentDefinition(
     tools: [...(spec.tools ?? [])],
     skills: [...(spec.skills ?? [])],
     extensions: [...(spec.extensions ?? [])],
+    depth: { kind: "valid", value: spec.depth ?? 0 },
     contextFiles: spec.contextFiles ?? false,
     source,
     dir,

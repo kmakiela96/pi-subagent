@@ -7,7 +7,7 @@ import path from "node:path";
 import { alive } from "../support/lifecycle-scripts.ts";
 import { EXTENSION_ENTRY } from "../support/src.ts";
 import { mkTmpDir } from "../support/paths.ts";
-import { hasCredentials } from "../support/live.ts";
+import { hasCredentials, subagentEnvScrub } from "../support/live.ts";
 import { makeCliFixtures, cliConfig, writeCliAgent, findKind } from "../support/cli-fixtures.ts";
 import { pidOf, sleep, waitFor } from "../support/process.ts";
 
@@ -58,7 +58,7 @@ for (const sig of SIGNALS) {
         cwd: root,
         detached: true,
         stdio: "ignore",
-        env: { ...process.env, PI_CODING_AGENT_DIR: agentDir, PI_SUBAGENT_PARENT_PID: undefined, PI_SUBAGENT_TEMP_DIR: undefined, PI_SUBAGENT_TAG: undefined, PI_SUBAGENT_DIR: undefined },
+        env: { ...process.env, PI_CODING_AGENT_DIR: agentDir, ...subagentEnvScrub() },
       });
       parent = proc;
       const exited = new Promise((r) => proc.on("exit", r));

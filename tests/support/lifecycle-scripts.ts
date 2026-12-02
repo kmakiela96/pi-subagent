@@ -1,7 +1,11 @@
-import { LIFECYCLE, GUARD } from "./src.ts";
+import path from "node:path";
+import { TESTS_ROOT } from "./paths.ts";
+import { BUDGET_OWNER, LIFECYCLE, GUARD, NESTING } from "./src.ts";
 import { NODE_ARGS, alive } from "./process.ts";
 
-export { LIFECYCLE, GUARD, NODE_ARGS, alive };
+export const NESTING_FIXTURE = path.join(TESTS_ROOT, "support/nested-context.ts");
+
+export { BUDGET_OWNER, LIFECYCLE, GUARD, NESTING, NODE_ARGS, alive };
 
 export type ParentDeathMode = "SIGINT" | "SIGTERM" | "SIGHUP" | "exception" | "exit";
 export type TrackedMode = ParentDeathMode | "none";

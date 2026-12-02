@@ -12,7 +12,7 @@ export const SCAFFOLD_REFRESH_NOTE =
 	"Nothing else was refreshed: quarantine checks and the subagent tool description are rebuilt on the next session start.";
 
 export const SCAFFOLD_USAGE =
-	'usage: /scaffold-agent [name] [--scope user|project] [--description "text"] [--model id] [--tools a,b] [--skills a,b] [--extensions a,b] [--block-write \'glob1,glob2\' (comma-separated, no escaping)] [--prompt "text"] [--cli-json \'{"<tool>": {"binary": "/abs/path", "subcommands": {...}}}\' (inline JSON carrying the whole templateConfigs object, as the scaffold_agent tool does: template overrides such as write and CLI configs, all keyed by tool name; each non-template key must also be in --tools)] [--force]';
+	'usage: /scaffold-agent [name] [--scope user|project] [--description "text"] [--model id] [--tools a,b] [--skills a,b] [--extensions a,b] [--depth n (0 or absent: cannot dispatch; 1: may dispatch, needs the subagent tool and no shell-like tool)] [--block-write \'glob1,glob2\' (comma-separated, no escaping)] [--prompt "text"] [--cli-json \'{"<tool>": {"binary": "/abs/path", "subcommands": {...}}}\' (inline JSON carrying the whole templateConfigs object, as the scaffold_agent tool does: template overrides such as write and CLI configs, all keyed by tool name; each non-template key must also be in --tools)] [--force]';
 
 export const ScaffoldParams = Type.Object({
 	name: Type.String({ description: "Agent directory name: lowercase letters, digits, '-' and '_'" }),
@@ -24,6 +24,7 @@ export const ScaffoldParams = Type.Object({
 	tools: Type.Optional(Type.Array(Type.String(), { description: "Tool allowlist, e.g. read, ls, grep, find, write" })),
 	extensions: Type.Optional(Type.Array(Type.String(), { description: "Extension names the agent may load" })),
 	skills: Type.Optional(Type.Array(Type.String(), { description: "Skill names for the agent" })),
+	depth: Type.Optional(Type.Integer({ minimum: 0, description: "Nesting depth. 0 or absent: the agent cannot dispatch. 1: it may dispatch (requires the subagent tool and no shell-like tool)" })),
 	templateConfigs: Type.Optional(
 		Type.Record(Type.String(), Type.Any(), {
 			description:
@@ -40,7 +41,7 @@ export interface HostScaffoldEnv {
 	isProjectTrusted: () => boolean;
 	ui: { confirm: (title: string, message: string) => Promise<boolean> };
 	knownExtensionTools?: Readonly<Record<string, readonly string[]>>;
-	config?: Pick<LoadedConfig, "forAgent">;
+	config?: Pick<LoadedConfig, "forAgent" | "base">;
 }
 
 export function buildScaffoldContext(env: HostScaffoldEnv, agentDir = getAgentDir()): ScaffoldContext {
@@ -104,6 +105,7 @@ export function normalizeToolInput(params: Partial<ScaffoldInput>): ScaffoldInpu
 		tools: params.tools ?? [],
 		extensions: params.extensions ?? [],
 		skills: params.skills ?? [],
+		depth: params.depth,
 		templateConfigs: params.templateConfigs ?? {},
 		systemPrompt: params.systemPrompt,
 		force: params.force,
@@ -179,13 +181,14 @@ export interface ParsedScaffoldArgs {
 	tools: string[];
 	extensions: string[];
 	skills: string[];
+	depth?: number;
 	blockWrite?: string[];
 	cliJson?: Record<string, unknown>;
 	systemPrompt?: string;
 	force: boolean;
 }
 
-const VALUE_FLAGS = new Set(["scope", "description", "model", "tools", "skills", "extensions", "block-write", "prompt", "cli-json"]);
+const VALUE_FLAGS = new Set(["scope", "description", "model", "tools", "skills", "extensions", "depth", "block-write", "prompt", "cli-json"]);
 
 const splitList = (v: string): string[] =>
 	v
@@ -249,6 +252,11 @@ export function parseScaffoldArgs(input: string): { ok: true; args: ParsedScaffo
 			case "extensions":
 				args.extensions = splitList(value);
 				break;
+			case "depth": {
+				if (!/^\d+$/.test(value)) return { ok: false, error: `--depth must be a non-negative integer, got ${JSON.stringify(value)}. ${SCAFFOLD_USAGE}` };
+				args.depth = Number(value);
+				break;
+			}
 			case "block-write": {
 				const globs = splitList(value);
 				if (globs.length === 0) {
@@ -286,6 +294,7 @@ export function argsToInput(args: ParsedScaffoldArgs, name: string, description:
 		tools: args.tools,
 		extensions: args.extensions,
 		skills: args.skills,
+		depth: args.depth,
 		templateConfigs,
 		systemPrompt: args.systemPrompt,
 		force: force || undefined,

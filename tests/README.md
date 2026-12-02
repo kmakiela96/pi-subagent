@@ -36,11 +36,13 @@ It symlinks the packages the pi runtime normally injects into an extension (`@ea
 
 Expected result of `npm test`: 0 failures, 1 skip (§6c empty-PATH in `live/08`), more skips without model credentials.
 
-When tests run inside a subagent, the `PI_SUBAGENT_*` variables are set and make the extension refuse to register, so nested runs fail spuriously. Unset them:
+When tests run inside a subagent, `PI_SUBAGENT_*` variables (`PI_SUBAGENT_PARENT_PID`, `PI_SUBAGENT_TEMP_DIR`, `PI_SUBAGENT_TAG`, `PI_SUBAGENT_NESTING`, `PI_SUBAGENT_DIR`) are set. Depending on which are present, the extension loads as a leaf (registers nothing) or as a nested dispatcher that talks to the parent's budget coordinator, so real-pi tests fail or pass vacuously. Unset every one of them (`PI_SUBAGENT_PI_BIN`, the pi locator, is kept):
 
 ```sh
-env -u PI_SUBAGENT_PARENT_PID -u PI_SUBAGENT_TEMP_DIR -u PI_SUBAGENT_TAG -u PI_SUBAGENT_DIR npm test
+env $(env | sed -n -e '/^PI_SUBAGENT_PI_BIN=/d' -e 's/^\(PI_SUBAGENT_[A-Z_]*\)=.*/-u \1/p') npm test
 ```
+
+`runPi` and `runPiRpc` in `support/helpers.ts` additionally scrub them (`subagentEnvScrub()` in `support/live.ts`) before applying their own `extraEnv`, so a test that wants one of them set passes it explicitly.
 
 ## File map
 
@@ -211,7 +213,7 @@ The prerequisite rows of §6b (run B, Appendix B test 2, `--no-extensions` + `-e
 | `support/cli-markers.ts` | Builders for the CLI output markers (`timeoutMarker`, `truncationMarker`, `exitMarker`, `exitMarkerAnyOf`, `escapeRegExp`); the source builds them inline in `formatCliResult` and exports no builder, so the format is spelled once here |
 | `support/cli-tool.ts` | Typed fakes for the CLI tool tests: `installFakeCliTool`, `textOf`, `parseArgsSchema` (validated view of a tool's parameter schema), `makeFakeRuntimePi`/`asRuntimeApi` (registry and session-start fake for `createRuntime`), `makeForbiddenRuntimePi` |
 | `support/cli-fixtures.ts` | CLI fixture binaries (argv recorder, sleeper, flooder, ignoreterm, exitcode, selfsignal, partial, slowterm, holder, floodignore, rawbytes, silent, emitter, grandparent, detacher) and CLI config/agent writers; typed pid/invocation records (`PidRecord`, `parsePidRecord`). `makeCliFixtures()` uses an auto-deleted temp dir; `createCliFixturesIn(dir)` creates them in a directory you choose (e.g. under `$TMPDIR`) without deleting it. Recorded pids are SIGKILLed on process exit, and via `fx.cleanup()`, only if `ps -o lstart` still matches the recorded start. Remove a custom dir yourself. |
-| `support/live.ts` | `hasCredentials()`, the `liveTest` skip wrapper, `writeNonRegisteringProbe`, `SUBAGENT_ENV_SCRUB` (unsets the `PI_SUBAGENT_*` variables for a real pi spawn) |
+| `support/live.ts` | `hasCredentials()`, the `liveTest` skip wrapper, `writeNonRegisteringProbe`, `subagentEnvScrub()` / `SUBAGENT_ENV_SCRUB` (unset every `PI_SUBAGENT_*` variable except `PI_SUBAGENT_PI_BIN` for a real pi spawn) |
 | `support/unit-harness.ts` | Typed stub `ExtensionAPI`/ctx (`makeFakeExtensionApi`, `makeFakeCtx`, `requireTool`) to call the real `subagent` tool's `execute()` |
 | `support/dispatch-harness.ts` | Integration harness: loads the extension with child spawns pointed at fake-pi (`makeDispatchEnv`, `withEnv`, `loadExtension`, `dispatchOnce`) |
 | `support/lifecycle-scripts.ts` | Child scripts used by the lifecycle tests. The script bodies are JS source strings because they run under `node --input-type=module -e`, which does not strip types. The builders around them are typed |
@@ -294,7 +296,7 @@ A new test is `tests/<folder>/NN_topic.test.ts`. Node runs it through type strip
 node tests/support/setup-unit-test-deps.ts   # once per fresh install
 npm run typecheck                            # 0 errors expected (extensions + tests)
 npm run typecheck:tests                      # tests only
-env -u PI_SUBAGENT_PARENT_PID -u PI_SUBAGENT_TEMP_DIR -u PI_SUBAGENT_TAG -u PI_SUBAGENT_DIR npm run test:unit
-env -u PI_SUBAGENT_PARENT_PID -u PI_SUBAGENT_TEMP_DIR -u PI_SUBAGENT_TAG -u PI_SUBAGENT_DIR npm run test:lifecycle
-env -u PI_SUBAGENT_PARENT_PID -u PI_SUBAGENT_TEMP_DIR -u PI_SUBAGENT_TAG -u PI_SUBAGENT_DIR npm run test:live   # needs real pi, credentials for most
+env $(env | sed -n -e '/^PI_SUBAGENT_PI_BIN=/d' -e 's/^\(PI_SUBAGENT_[A-Z_]*\)=.*/-u \1/p') npm run test:unit
+env $(env | sed -n -e '/^PI_SUBAGENT_PI_BIN=/d' -e 's/^\(PI_SUBAGENT_[A-Z_]*\)=.*/-u \1/p') npm run test:lifecycle
+env $(env | sed -n -e '/^PI_SUBAGENT_PI_BIN=/d' -e 's/^\(PI_SUBAGENT_[A-Z_]*\)=.*/-u \1/p') npm run test:live   # needs real pi, credentials for most
 ```

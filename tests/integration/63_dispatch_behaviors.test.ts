@@ -180,12 +180,12 @@ test("a sibling git worktree of the parent cwd is outside the containment root a
 	git("add", ".");
 	git("commit", "-q", "-m", "i");
 	git("worktree", "add", "-q", sibling);
-	const res = resolveCwd(sibling, main, makeResolvedConfig());
+	const res = resolveCwd(sibling, main, makeResolvedConfig(), { kind: "top-level" });
 	assert.ok(!res.ok);
 	assert.match(res.error, /outside the containment root/);
 	const inner = path.join(main, "sub");
 	fs.mkdirSync(inner);
-	assert.equal(resolveCwd(inner, main, makeResolvedConfig()).ok, true);
+	assert.equal(resolveCwd(inner, main, makeResolvedConfig(), { kind: "top-level" }).ok, true);
 });
 
 test("an aborted task keeps its partial streamed text, in details and in the body", async () => {
