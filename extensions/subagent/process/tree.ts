@@ -17,6 +17,8 @@ export interface Scope {
 	tag?: string;
 	sessions?: Iterable<number>;
 	sessionStarts?: ReadonlyMap<number, string>;
+	excludeTags?: Iterable<string>;
+	knownStarts?: ReadonlyMap<number, string>;
 }
 
 const DARWIN_SYS_GETSID = 310;
@@ -99,6 +101,11 @@ function tagsIn(text: string): string[] {
 	return out;
 }
 
+export function tagsInPsLine(full: string, command: string | undefined): string[] {
+	if (command !== undefined && full.startsWith(command)) return tagsIn(full.slice(command.length));
+	return tagsIn(full).slice(-1);
+}
+
 function parseProcEntry(stat: string, environ: string | null): ProcInfo {
 	const fields = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
 	return {
@@ -164,14 +171,26 @@ async function snapshotLinuxAsync(): Promise<Snapshot> {
 
 const PS_LINE = /^\s*(\d+)\s+(\d+)\s+(\S+)\s+(\w{3} \w{3}\s+\d+ \d\d:\d\d:\d\d \d{4})\s?(.*)$/;
 const PS_ARGS = ["-A", "-ww", "-E", "-o", "pid=,ppid=,stat=,lstart=,command="];
+const PS_PLAIN_ARGS = ["-A", "-ww", "-o", "pid=,command="];
 const psOptions = (): RunOptions => ({ maxBuffer: 256 * 1024 * 1024, env: { ...process.env, LC_ALL: "C", LANG: "C" } });
 
-function parsePs(out: string): Snapshot {
+const PLAIN_LINE = /^\s*(\d+) (.*)$/;
+
+export function parsePlainCommands(out: string | null): Map<number, string> {
+	const commands = new Map<number, string>();
+	for (const line of (out ?? "").split("\n")) {
+		const m = line.match(PLAIN_LINE);
+		if (m) commands.set(Number(m[1]), m[2]);
+	}
+	return commands;
+}
+
+export function parsePs(out: string, commands: ReadonlyMap<number, string> = new Map()): Snapshot {
 	const snap: Snapshot = new Map();
 	for (const line of out.split("\n")) {
 		const m = line.match(PS_LINE);
 		if (!m) continue;
-		snap.set(Number(m[1]), { ppid: Number(m[2]), start: m[4], zombie: m[3].startsWith("Z"), tags: tagsIn(m[5]) });
+		snap.set(Number(m[1]), { ppid: Number(m[2]), start: m[4], zombie: m[3].startsWith("Z"), tags: tagsInPsLine(m[5], commands.get(Number(m[1]))) });
 	}
 	return snap;
 }
@@ -187,14 +206,14 @@ function applySids(snap: Snapshot, sids: Map<number, number>): Snapshot {
 function snapshotPs(): Snapshot {
 	const out = runSync("ps", PS_ARGS, psOptions());
 	if (out === null) return new Map();
-	const snap = parsePs(out);
+	const snap = parsePs(out, parsePlainCommands(runSync("ps", PS_PLAIN_ARGS, psOptions())));
 	return applySids(snap, getsidMany([...snap.keys()]));
 }
 
 async function snapshotPsAsync(): Promise<Snapshot> {
 	const out = await runAsync("ps", PS_ARGS, psOptions());
 	if (out === null) return new Map();
-	const snap = parsePs(out);
+	const snap = parsePs(out, parsePlainCommands(await runAsync("ps", PS_PLAIN_ARGS, psOptions())));
 	return applySids(snap, await getsidManyAsync([...snap.keys()]));
 }
 
@@ -263,7 +282,106 @@ export function descendantsIn(snap: Snapshot, root: number, scope: Scope = {}): 
 		if (info?.sid === cur) addSession(cur);
 		for (const c of children.get(cur) ?? []) add(c);
 	}
+	if (scope.tag) {
+		const reached = ppidDescent(children, root, process.pid);
+		const excluded = new Set<string>(scope.excludeTags ?? []);
+		for (const [pid, start] of tagClosureIn(snap, reached, scope.tag, excluded, new Set(seen), scope.knownStarts)) {
+			seen.add(pid);
+			result.set(pid, start);
+		}
+	}
 	return result;
+}
+
+const MAX_CLOSURE_ROUNDS = 16;
+const MAX_ANCESTOR_HOPS = 64;
+
+function ppidDescent(children: ReadonlyMap<number, number[]>, root: number, self: number): number[] {
+	const out: number[] = [];
+	const visited = new Set<number>([root, self]);
+	const queue = [root];
+	while (queue.length) {
+		for (const c of children.get(queue.shift()!) ?? []) {
+			if (visited.has(c)) continue;
+			visited.add(c);
+			out.push(c);
+			queue.push(c);
+		}
+	}
+	return out;
+}
+
+export function ancestorTagsIn(snap: Snapshot, pid: number): Set<string> {
+	const out = new Set<string>();
+	let cur = pid;
+	for (let hop = 0; hop < MAX_ANCESTOR_HOPS && cur > 1; hop++) {
+		const info = snap.get(cur);
+		if (!info) break;
+		for (const t of info.tags) out.add(t);
+		cur = info.ppid;
+	}
+	return out;
+}
+
+export function tagClosureIn(
+	snap: Snapshot,
+	reached: Iterable<number>,
+	scopeTag: string | undefined,
+	excluded: ReadonlySet<string>,
+	have: ReadonlySet<number> = new Set(),
+	knownStarts?: ReadonlyMap<number, string>,
+): Map<number, string> {
+	const added = new Map<number, string>();
+	if (scopeTag === undefined) return added;
+	const children = new Map<number, number[]>();
+	for (const [pid, info] of snap) {
+		const list = children.get(info.ppid);
+		if (list) list.push(pid);
+		else children.set(info.ppid, [pid]);
+	}
+	const usable = (pid: number): boolean => {
+		const info = snap.get(pid);
+		if (!info || info.zombie || pid === process.pid) return false;
+		const known = knownStarts?.get(pid);
+		return known === undefined || known === info.start;
+	};
+	const visited = new Set<number>();
+	let frontier: number[] = [];
+	for (const pid of reached) {
+		if (usable(pid) && !visited.has(pid)) {
+			visited.add(pid);
+			frontier.push(pid);
+		}
+	}
+	const tags = new Set<string>([scopeTag, ...excluded]);
+	for (let round = 0; round < MAX_CLOSURE_ROUNDS && frontier.length > 0; round++) {
+		const fresh = new Set<string>();
+		for (const pid of frontier) for (const t of snap.get(pid)?.tags ?? []) if (!tags.has(t)) fresh.add(t);
+		if (fresh.size === 0) break;
+		for (const t of fresh) tags.add(t);
+		const next: number[] = [];
+		const queue: number[] = [];
+		for (const [pid, info] of snap) {
+			if (visited.has(pid) || !usable(pid) || !info.tags.some((t) => fresh.has(t))) continue;
+			visited.add(pid);
+			next.push(pid);
+			queue.push(pid);
+		}
+		while (queue.length) {
+			for (const c of children.get(queue.shift()!) ?? []) {
+				if (visited.has(c) || !usable(c)) continue;
+				visited.add(c);
+				next.push(c);
+				queue.push(c);
+			}
+		}
+		for (const pid of next) {
+			const info = snap.get(pid);
+			if (info && !have.has(pid)) added.set(pid, info.start);
+		}
+		frontier = next;
+	}
+	return added;
 }
 
 export function sessionsLedIn(snap: Snapshot, pids: Iterable<number>): number[] {

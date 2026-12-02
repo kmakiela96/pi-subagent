@@ -3,6 +3,7 @@ import * as path from "node:path";
 import { Type, type Static } from "typebox";
 import { BUILTIN_TOOLS } from "../policy/escape-hatches.ts";
 import { errorMessage } from "../shared/errors.ts";
+import { DISPATCHER_TOOL } from "../shared/names.ts";
 import { CLI_SUFFIX, CLI_TEMPLATE_NAME, cliToolNameFromFile, validateConfigObject } from "../tool-templates/registry.ts";
 
 export { CLI_SUFFIX, CLI_TEMPLATE_NAME, cliToolNameFromFile };
@@ -237,7 +238,7 @@ export function checkCliToolName(file: string, tool: string, ctx: CliNameContext
 	const reserved: Array<[string, readonly string[]]> = [
 		["a pi built-in", BUILTIN_TOOLS],
 		["a template name", [...ctx.templateNames, CLI_TEMPLATE_NAME]],
-		["a reserved extension tool", ["subagent", "scaffold_agent"]],
+		["a reserved extension tool", [DISPATCHER_TOOL, "scaffold_agent"]],
 		["a knownExtensionTools name", Object.values(ctx.knownExtensionTools ?? {}).flat()],
 	];
 	for (const [what, names] of reserved) {

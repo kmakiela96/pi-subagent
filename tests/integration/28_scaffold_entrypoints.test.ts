@@ -166,7 +166,7 @@ test("tool schema has exactly the ScaffoldInput fields and no path/dir field", a
 		const parameters: unknown = registeredTool(host, "scaffold_agent").parameters;
 		assert.ok(isRecord(parameters) && isRecord(parameters["properties"]));
 		const props = Object.keys(parameters["properties"]).sort();
-		assert.deepEqual(props, ["description", "extensions", "force", "model", "name", "scope", "skills", "systemPrompt", "templateConfigs", "tools"]);
+		assert.deepEqual(props, ["depth", "description", "extensions", "force", "model", "name", "scope", "skills", "systemPrompt", "templateConfigs", "tools"]);
 		assert.equal(props.some((p) => /path|dir|root/i.test(p)), false);
 		assert.ok(host.state.commands["scaffold-agent"]);
 	});

@@ -1,3 +1,8 @@
+import { isRecord } from "../shared/guards.ts";
+import { emptyUsage } from "../shared/types.ts";
+import { DISPATCHER_TOOL } from "../shared/names.ts";
+import { usageFromDetails, type NestedUsage } from "./usage.ts";
+
 export interface ChildUsage {
 	input?: number;
 	output?: number;
@@ -22,16 +27,13 @@ export interface ChildMessage {
 }
 
 export interface ChildEvent {
+	nested?: NestedUsage;
 	type?: string;
 	toolCallId?: string;
 	toolName?: string;
 	args?: Record<string, unknown>;
 	assistantMessageEvent?: { type?: string; delta?: unknown };
 	message?: ChildMessage;
-}
-
-function isRecord(v: unknown): v is Record<string, unknown> {
-	return typeof v === "object" && v !== null && !Array.isArray(v);
 }
 
 function str(v: unknown): string | undefined {
@@ -70,6 +72,20 @@ function parseMessage(v: unknown): ChildMessage | undefined {
 	};
 }
 
+function parseNested(parsed: Record<string, unknown>, type: string | undefined, toolName: string | undefined, callId: string | undefined): NestedUsage | undefined {
+	if (toolName !== DISPATCHER_TOOL) return undefined;
+	if (type === "tool_execution_update") {
+		const usage = usageFromDetails(isRecord(parsed.partialResult) ? parsed.partialResult.details : undefined, false);
+		return usage && { callId, usage, source: "heartbeat" };
+	}
+	if (type === "tool_execution_end") {
+		const details = isRecord(parsed.result) ? parsed.result.details : undefined;
+		if (parsed.isError === true && !isRecord(details)) return undefined;
+		return { callId, usage: usageFromDetails(details, true) ?? emptyUsage(), source: "final" };
+	}
+	return undefined;
+}
+
 export function parseChildEvent(line: string): ChildEvent | undefined {
 	if (!line.trim()) return undefined;
 	let parsed: unknown;
@@ -81,10 +97,15 @@ export function parseChildEvent(line: string): ChildEvent | undefined {
 	if (typeof parsed !== "object" || parsed === null) return undefined;
 	if (!isRecord(parsed)) return {};
 	const ame = parsed.assistantMessageEvent;
+	const type = str(parsed.type);
+	const toolName = str(parsed.toolName);
+	const toolCallId = str(parsed.toolCallId);
+	const nested = parseNested(parsed, type, toolName, toolCallId);
 	return {
-		type: str(parsed.type),
-		toolCallId: str(parsed.toolCallId),
-		toolName: str(parsed.toolName),
+		nested,
+		type,
+		toolCallId,
+		toolName,
 		args: isRecord(parsed.args) ? parsed.args : undefined,
 		assistantMessageEvent: isRecord(ame) ? { type: str(ame.type), delta: ame.delta } : undefined,
 		message: parseMessage(parsed.message),

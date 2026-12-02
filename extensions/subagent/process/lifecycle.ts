@@ -1,4 +1,5 @@
 import * as fs from "node:fs";
+import { bestEffort } from "../shared/best-effort.ts";
 import { descendantsIn, liveSessions, reapSync, type Scope, type Snapshot, sessionsLedIn, snapshot, snapshotAsync, survivorsIn } from "./tree.ts";
 
 export const REAP_GRACE_MS = 2000;
@@ -19,6 +20,7 @@ const strays = new Map<number, string>();
 const straySessions = new Set<number>();
 const straySessionStarts = new Map<number, string>();
 const tempDirs = new Set<string>();
+const teardowns = new Set<() => void>();
 let installed = false;
 let sampler: NodeJS.Timeout | null = null;
 let sampling = false;
@@ -204,6 +206,10 @@ export function reapAll(graceMs: number = REAP_GRACE_MS): void {
 	straySessions.clear();
 	straySessionStarts.clear();
 	if (roots.length || s.size || ss.length) reapSync(roots, s, graceMs, ss, starts);
+	for (const fn of [...teardowns]) {
+		bestEffort("one failing teardown must not stop the remaining reaping", fn);
+	}
+	teardowns.clear();
 	for (const dir of tempDirs) removeDir(dir);
 	tempDirs.clear();
 }
@@ -235,6 +241,14 @@ function install(): void {
 export function trackTempDir(dir: string): void {
 	install();
 	tempDirs.add(dir);
+}
+
+export function trackTeardown(fn: () => void): () => void {
+	install();
+	teardowns.add(fn);
+	return () => {
+		teardowns.delete(fn);
+	};
 }
 
 export function untrackTempDir(dir: string): void {

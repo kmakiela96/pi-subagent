@@ -4,7 +4,7 @@ import path from "node:path";
 import { AssertionError } from "node:assert";
 import type { TestContext } from "node:test";
 import { REPO_ROOT, mkTmpDir, type AbsDir } from "./paths.ts";
-import { hasCredentials } from "./live.ts";
+import { hasCredentials, subagentEnvScrub } from "./live.ts";
 import { isRawJson, type RawJson } from "./agents.ts";
 import { notificationsOf, parsePiEvents, toolStarts, type Notification, type PiEvent } from "./events.ts";
 
@@ -89,6 +89,7 @@ export function runPi({ args = [], cwd = REPO_ROOT, home, input, timeoutMs = 60_
   return new Promise((resolve) => {
     const env = {
       ...process.env,
+      ...subagentEnvScrub(),
       ...(home ? { HOME: home } : {}),
       ...extraEnv,
     };
@@ -127,7 +128,7 @@ export function runPi({ args = [], cwd = REPO_ROOT, home, input, timeoutMs = 60_
 
 export function runPiRpc({ args = [], cwd = REPO_ROOT, home, timeoutMs = 30_000, extraEnv = {} }: RunPiOptions = {}): Promise<RpcRun> {
   return new Promise((resolve) => {
-    const env = { ...process.env, ...(home ? { HOME: home } : {}), ...extraEnv };
+    const env = { ...process.env, ...subagentEnvScrub(), ...(home ? { HOME: home } : {}), ...extraEnv };
     const child = spawn("pi", [...args, "--mode", "rpc"], { cwd, env });
     let stdout = "";
     let stderr = "";

@@ -3,8 +3,7 @@ import * as path from "node:path";
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { pinVariableNames } from "./provenance.ts";
-import { PI_BIN_ENV } from "../shared/env.ts";
-import { PARENT_PID_ENV, TAG_ENV, TEMP_DIR_ENV } from "../shared/env.ts";
+import { PI_BIN_ENV, SUBAGENT_ENV_PREFIX } from "../shared/env.ts";
 
 export interface PiInvocation {
 	command: string;
@@ -118,17 +117,13 @@ export function resolvePiInvocation(): InvocationResolution {
 }
 
 export function childEnv(base: NodeJS.ProcessEnv = process.env, pins: Readonly<Record<string, string>> = {}): NodeJS.ProcessEnv {
-	const env: NodeJS.ProcessEnv = { ...base };
-	for (const name of pinVariableNames()) delete env[name];
-	for (const [name, value] of Object.entries(pins)) env[name] = value;
-	delete env.PI_SESSION_FILE;
-	delete env.PI_SESSION_ID;
-	delete env.PI_SUBAGENT_DIR;
-	delete env[PARENT_PID_ENV];
-	delete env[TEMP_DIR_ENV];
-	delete env[TAG_ENV];
-
-	return env;
+	const scrubbedPins = new Set(pinVariableNames());
+	const scrubbed = (name: string): boolean =>
+		scrubbedPins.has(name) ||
+		name === "PI_SESSION_FILE" ||
+		name === "PI_SESSION_ID" ||
+		(name.startsWith(SUBAGENT_ENV_PREFIX) && name !== PI_BIN_ENV);
+	return Object.fromEntries([...Object.entries(base).filter(([name]) => !scrubbed(name)), ...Object.entries(pins)]);
 }
 
 export function wrapTask(task: string, nonce: string = randomUUID()): string {
@@ -144,10 +139,11 @@ export function wrapTask(task: string, nonce: string = randomUUID()): string {
 	].join("\n");
 }
 
-export function buildExtensionArgs(o: { runtimePath: string | null; guardPath: string; extensionPaths: readonly string[] }): string[] {
+export function buildExtensionArgs(o: { runtimePath: string | null; guardPath: string; dispatcherPath?: string | null; extensionPaths: readonly string[] }): string[] {
 	const args: string[] = [];
 	if (o.runtimePath) args.push("-e", o.runtimePath);
 	args.push("-e", o.guardPath);
+	if (o.dispatcherPath) args.push("-e", o.dispatcherPath);
 	for (const p of o.extensionPaths) args.push("-e", p);
 	return args;
 }

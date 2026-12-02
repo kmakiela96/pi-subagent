@@ -4,6 +4,8 @@ import * as path from "node:path";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { type Static, Type } from "typebox";
 import { errorMessage } from "./errors.ts";
+import { DISPATCHER_TOOL } from "./names.ts";
+import type { DeepReadonly } from "./types.ts";
 import { didYouMean, knownPropertyNames, schemaNodeAt } from "./suggest.ts";
 import { Value } from "typebox/value";
 
@@ -24,12 +26,18 @@ export interface ResolvedConfig {
 	retainedBytesPerTask: number;
 	maxConcurrency: number;
 	maxTasks: number;
+
+	maxDepth: number;
+	maxLiveSessions: number;
+	leafReserve: number;
 	cwdAllowlist: string[];
 
 	knownExtensionTools: Record<string, string[]>;
 
 	confirmProjectAgents: boolean;
 }
+
+export const MAX_DEPTH_CEILING = 1;
 
 export const DEFAULT_CONFIG: ResolvedConfig = {
 	timeouts: {
@@ -42,6 +50,9 @@ export const DEFAULT_CONFIG: ResolvedConfig = {
 	retainedBytesPerTask: 8_388_608,
 	maxConcurrency: 4,
 	maxTasks: 8,
+	maxDepth: MAX_DEPTH_CEILING,
+	maxLiveSessions: 8,
+	leafReserve: 2,
 	cwdAllowlist: [],
 	knownExtensionTools: {},
 	confirmProjectAgents: true,
@@ -77,6 +88,9 @@ export const ConfigSchema = Type.Object(
 		retainedBytesPerTask: Type.Optional(Type.Integer({ minimum: 1 })),
 		maxConcurrency: Type.Optional(Type.Integer({ minimum: 1 })),
 		maxTasks: Type.Optional(Type.Integer({ minimum: 1 })),
+		maxDepth: Type.Optional(Type.Integer({ minimum: 0, maximum: MAX_DEPTH_CEILING })),
+		maxLiveSessions: Type.Optional(Type.Integer({ minimum: 1 })),
+		leafReserve: Type.Optional(Type.Integer({ minimum: 0 })),
 		cwdAllowlist: Type.Optional(Type.Array(Type.String())),
 		knownExtensionTools: Type.Optional(Type.Record(Type.String(), Type.Array(Type.String()))),
 		confirmProjectAgents: Type.Optional(Type.Boolean()),
@@ -88,6 +102,11 @@ export const ConfigSchema = Type.Object(
 type RawConfig = Static<typeof ConfigSchema>;
 
 export class ConfigError extends Error {}
+
+export function leafReserveProblem(maxLiveSessions: number, leafReserve: number): string | undefined {
+	if (leafReserve < maxLiveSessions) return undefined;
+	return `leafReserve (${leafReserve}) must be smaller than maxLiveSessions (${maxLiveSessions}), otherwise dispatchers could never be granted a slot. Ways forward: lower leafReserve to ${maxLiveSessions - 1} or less, or raise maxLiveSessions above ${leafReserve}`;
+}
 
 export function configFilePath(agentDir = getAgentDir()): string {
 	return path.join(agentDir, "extensions", "subagent.json");
@@ -120,7 +139,7 @@ function validateAllowlistEntry(entry: string, file: string): string {
 	return real;
 }
 
-function mergeOverride(base: ResolvedConfig, over: RawConfig | undefined): ResolvedConfig {
+function mergeOverride(base: ResolvedConfig, over: Static<typeof AgentOverrideSchema> | undefined): ResolvedConfig {
 	if (!over) return base;
 	return {
 		...base,
@@ -151,6 +170,8 @@ function describeConfigError(e: { instancePath?: string; message?: string; param
 export interface LoadedConfig {
 
 	base: ResolvedConfig;
+
+	overrides: Readonly<Record<string, Static<typeof AgentOverrideSchema>>>;
 
 	forAgent(agentName: string): ResolvedConfig;
 
@@ -186,13 +207,29 @@ export function loadConfig(agentDir = getAgentDir()): LoadedConfig {
 				.join("\n");
 			throw new ConfigError(`${file}: invalid configuration\n${errors}`);
 		}
+		const dispatcherClaims = Object.entries(parsed.knownExtensionTools ?? {})
+			.filter(([, tools]) => tools.includes(DISPATCHER_TOOL))
+			.map(([key]) => key);
+		if (dispatcherClaims.length > 0) {
+			throw new ConfigError(
+				`${file}: invalid configuration\n  /knownExtensionTools: "${DISPATCHER_TOOL}" is the dispatcher's own tool and cannot be listed as provided by an extension (${dispatcherClaims.map((k) => JSON.stringify(k)).join(", ")}). Ways forward: remove "${DISPATCHER_TOOL}" from that list`,
+			);
+		}
 		raw = parsed;
 	}
 
 	const allowlist = (raw.cwdAllowlist ?? []).map((e) => validateAllowlistEntry(e, sourcePath ?? file));
 
+	const maxLiveSessions = raw.maxLiveSessions ?? DEFAULT_CONFIG.maxLiveSessions;
+	const leafReserve = raw.leafReserve ?? DEFAULT_CONFIG.leafReserve;
+	const reserveProblem = leafReserveProblem(maxLiveSessions, leafReserve);
+	if (reserveProblem) throw new ConfigError(`${sourcePath ?? file}: invalid configuration\n  /leafReserve: ${reserveProblem}`);
+
 	const base: ResolvedConfig = {
 		...mergeOverride(DEFAULT_CONFIG, raw),
+		maxDepth: raw.maxDepth ?? DEFAULT_CONFIG.maxDepth,
+		maxLiveSessions,
+		leafReserve,
 		cwdAllowlist: allowlist,
 		knownExtensionTools: raw.knownExtensionTools ?? {},
 		confirmProjectAgents: raw.confirmProjectAgents ?? true,
@@ -201,8 +238,71 @@ export function loadConfig(agentDir = getAgentDir()): LoadedConfig {
 	return {
 		base,
 		sourcePath,
+		overrides: raw.agents ?? {},
 		forAgent(agentName: string) {
 			return mergeOverride(base, raw.agents?.[agentName]);
 		},
+	};
+}
+
+const Timeout = Type.Integer({ minimum: 1, maximum: MAX_TIMER_MS });
+const Positive = Type.Integer({ minimum: 1 });
+
+export const NestingLimitsSchema = Type.Object(
+	{
+		maxDepth: Type.Integer({ minimum: 0, maximum: MAX_DEPTH_CEILING }),
+		maxLiveSessions: Positive,
+		leafReserve: Type.Integer({ minimum: 0 }),
+		maxTasks: Positive,
+		maxConcurrency: Positive,
+		outputCapBytes: Positive,
+		retainedBytesPerTask: Positive,
+		timeouts: Type.Object(
+			{ idleMs: Timeout, toolIdleMs: Timeout, toolAbsoluteMs: Timeout, batchAbsoluteMs: Timeout },
+			{ additionalProperties: false },
+		),
+		knownExtensionTools: Type.Record(Type.String(), Type.Array(Type.String())),
+		agents: Type.Record(Type.String(), AgentOverrideSchema),
+	},
+	{ additionalProperties: false },
+);
+
+export type NestingLimits = DeepReadonly<Static<typeof NestingLimitsSchema>>;
+
+export function limitsFromConfig(cfg: LoadedConfig): NestingLimits {
+	const b = cfg.base;
+	return {
+		maxDepth: b.maxDepth,
+		maxLiveSessions: b.maxLiveSessions,
+		leafReserve: b.leafReserve,
+		maxTasks: b.maxTasks,
+		maxConcurrency: b.maxConcurrency,
+		outputCapBytes: b.outputCapBytes,
+		retainedBytesPerTask: b.retainedBytesPerTask,
+		timeouts: { ...b.timeouts },
+		knownExtensionTools: Object.fromEntries(Object.entries(b.knownExtensionTools).map(([k, v]) => [k, [...v]])),
+		agents: structuredClone(cfg.overrides),
+	};
+}
+
+export function configFromLimits(limits: NestingLimits): LoadedConfig {
+	const base: ResolvedConfig = {
+		timeouts: { ...limits.timeouts },
+		outputCapBytes: limits.outputCapBytes,
+		retainedBytesPerTask: limits.retainedBytesPerTask,
+		maxConcurrency: limits.maxConcurrency,
+		maxTasks: limits.maxTasks,
+		maxDepth: limits.maxDepth,
+		maxLiveSessions: limits.maxLiveSessions,
+		leafReserve: limits.leafReserve,
+		cwdAllowlist: [],
+		knownExtensionTools: Object.fromEntries(Object.entries(limits.knownExtensionTools).map(([k, v]) => [k, [...v]])),
+		confirmProjectAgents: true,
+	};
+	return {
+		base,
+		overrides: limits.agents,
+		sourcePath: null,
+		forAgent: (name: string) => mergeOverride(base, limits.agents[name]),
 	};
 }

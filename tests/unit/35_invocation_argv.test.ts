@@ -6,7 +6,7 @@ import { childEnv, wrapTask, buildExtensionArgs, looksLikePi } from "../../exten
 import { mkTmpDir } from "../support/paths.ts";
 import { cleanup } from "../support/helpers.ts";
 
-const SCRUBBED_KEYS = ["PI_SESSION_FILE", "PI_SESSION_ID", "PI_SUBAGENT_DIR", "PI_SUBAGENT_PARENT_PID", "PI_SUBAGENT_TEMP_DIR", "PI_SUBAGENT_TAG"] as const;
+const SCRUBBED_KEYS = ["PI_SESSION_FILE", "PI_SESSION_ID", "PI_SUBAGENT_DIR", "PI_SUBAGENT_PARENT_PID", "PI_SUBAGENT_TEMP_DIR", "PI_SUBAGENT_TAG", "PI_SUBAGENT_NESTING", "PI_SUBAGENT_FUTURE"] as const;
 
 test("invocation: childEnv scrubs session pointers, agent dir and inherited guard vars", () => {
 	const base = {
@@ -18,6 +18,8 @@ test("invocation: childEnv scrubs session pointers, agent dir and inherited guar
 		PI_SUBAGENT_PARENT_PID: "1",
 		PI_SUBAGENT_TEMP_DIR: "/t",
 		PI_SUBAGENT_TAG: "tag",
+		PI_SUBAGENT_NESTING: "{}",
+		PI_SUBAGENT_FUTURE: "x",
 		PI_SUBAGENT_PI_BIN: "/pi",
 	} as const satisfies NodeJS.ProcessEnv;
 	const env = childEnv(base);

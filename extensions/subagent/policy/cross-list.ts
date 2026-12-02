@@ -1,7 +1,9 @@
+import { DISPATCHER_TOOL } from "../shared/names.ts";
 import { BUILTIN_TOOLS } from "./escape-hatches.ts";
 
 export type Attribution =
 	| { kind: "builtin" }
+	| { kind: "dispatcher" }
 	| { kind: "template" }
 	| { kind: "cli"; binary?: string }
 	| { kind: "unattributed" }
@@ -66,6 +68,17 @@ export function checkCrossList(input: CrossListInput): CrossListResult {
 						`the child would fail at load because the runtime does not own "${tool}". Ways forward: remove "${key}" from extensions:, or delete tools/${tool}.config.json`,
 				);
 			}
+			continue;
+		}
+		if (tool === DISPATCHER_TOOL) {
+			if (claimants.length === 0) {
+				attributions[tool] = { kind: "dispatcher" };
+				continue;
+			}
+			attributions[tool] = { kind: "unattributed" };
+			errors.push(
+				`"${tool}" is the dispatcher's own tool, but knownExtensionTools key ${claimants.map((c) => `"${c}"`).join(", ")} also claims to provide it, so the tool could not be attributed. Ways forward: remove "${tool}" from that knownExtensionTools entry, or remove the extension`,
+			);
 			continue;
 		}
 		if (builtins.has(tool)) {

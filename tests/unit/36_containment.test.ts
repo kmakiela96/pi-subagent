@@ -34,7 +34,7 @@ test("config: wrong-case cwdAllowlist entry canonicalizes to the real directory 
 		assert.deepEqual(cfg.base.cwdAllowlist, [real]);
 		const parent = path.join(root, "parent");
 		fs.mkdirSync(parent);
-		const r = resolveCwd(real, parent, cfg.base);
+		const r = resolveCwd(real, parent, cfg.base, { kind: "top-level" });
 		assert.deepEqual(r, { ok: true, cwd: real, viaAllowlist: true });
 	} finally {
 		cleanup(root);
@@ -50,14 +50,44 @@ test("resolveCwd refuses ../outside and a symlink inside the root pointing outsi
 		fs.mkdirSync(outside);
 		fs.symlinkSync(outside, path.join(proj, "link"));
 		const cfg = makeResolvedConfig({ cwdAllowlist: [] });
-		const up = resolveCwd("../outside", proj, cfg);
+		const up = resolveCwd("../outside", proj, cfg, { kind: "top-level" });
 		assert.ok(!up.ok, "expected refusal");
 		assert.match(up.error, /outside the containment root/);
-		const link = resolveCwd("link", proj, cfg);
+		const link = resolveCwd("link", proj, cfg, { kind: "top-level" });
 		assert.ok(!link.ok, "expected refusal");
 		assert.match(link.error, /outside the containment root/);
 		fs.mkdirSync(path.join(proj, "in"));
-		assert.equal(resolveCwd("in", proj, cfg).ok, true);
+		assert.equal(resolveCwd("in", proj, cfg, { kind: "top-level" }).ok, true);
+	} finally {
+		cleanup(root);
+	}
+});
+
+test("resolveCwd with an inherited root: an omitted cwd and a symlink are judged against that root, and no allowlist widens it", () => {
+	const root = fs.realpathSync.native(mkTmpDir("rcwd-inh-"));
+	try {
+		const inherited = path.join(root, "inherited");
+		const inside = path.join(inherited, "inside");
+		const elsewhere = path.join(root, "elsewhere");
+		fs.mkdirSync(inside, { recursive: true });
+		fs.mkdirSync(elsewhere);
+		fs.symlinkSync(elsewhere, path.join(inherited, "link"));
+		const cfg = makeResolvedConfig({ cwdAllowlist: [elsewhere] });
+		const containment = { kind: "inherited", root: inherited } as const;
+
+		assert.deepEqual(resolveCwd(undefined, inside, cfg, containment), { ok: true, cwd: inside, viaAllowlist: false });
+		const omitted = resolveCwd(undefined, elsewhere, cfg, containment);
+		assert.ok(!omitted.ok);
+		assert.deepEqual(omitted.failure, { kind: "outside-root", scope: "inherited", cwd: elsewhere, root: inherited });
+		assert.match(omitted.error, /inherited from the top-level session/);
+
+		const link = resolveCwd("link", inherited, cfg, containment);
+		assert.ok(!link.ok);
+		assert.deepEqual(link.failure, { kind: "outside-root", scope: "inherited", cwd: elsewhere, root: inherited });
+		const listed = resolveCwd(elsewhere, inherited, cfg, containment);
+		assert.ok(!listed.ok, "an allowlist entry never widens an inherited root");
+		assert.equal(resolveCwd("inside", inherited, cfg, containment).ok, true);
+		assert.equal(resolveCwd("nope", inherited, cfg, containment).ok, false);
 	} finally {
 		cleanup(root);
 	}

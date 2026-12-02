@@ -5,6 +5,7 @@ import { pathToFileURL } from "node:url";
 import { advisoryFlagNames, validateCliConfig, type CliConfig } from "../cli/config.ts";
 import { DEFAULT_CONFIG, type LoadedConfig } from "../shared/config.ts";
 import { checkConflicts, type TemplateToolInfo } from "../policy/conflict-rule.ts";
+import { checkDepthRules, renderDepthViolation } from "../policy/depth.ts";
 import { checkCrossList } from "../policy/cross-list.ts";
 import { errorMessage } from "../shared/errors.ts";
 import { isPathSafeName, SELF_EXTENSION_NAME } from "../shared/names.ts";
@@ -52,6 +53,7 @@ export interface ScaffoldInput {
 	tools: string[];
 	extensions: string[];
 	skills: string[];
+	depth?: number;
 	templateConfigs: Record<string, unknown>;
 	systemPrompt?: string;
 	force?: boolean;
@@ -61,7 +63,7 @@ export interface ScaffoldContext {
 	userAgentsDir: string;
 	projectAgentsDir: string;
 	projectRoot?: string;
-	config?: Pick<LoadedConfig, "forAgent">;
+	config?: Pick<LoadedConfig, "forAgent" | "base">;
 	resolver?: TemplateResolver;
 	knownExtensionTools?: Readonly<Record<string, readonly string[]>>;
 }
@@ -101,6 +103,7 @@ export function renderAgentMd(plan: {
 	tools: string[];
 	skills: string[];
 	extensions: string[];
+	depth?: number;
 	systemPrompt?: string;
 }): string {
 	const lines = ["---", `description: ${JSON.stringify(plan.description)}`];
@@ -108,6 +111,7 @@ export function renderAgentMd(plan: {
 	lines.push(`tools: ${JSON.stringify(plan.tools)}`);
 	lines.push(`skills: ${JSON.stringify(plan.skills)}`);
 	lines.push(`extensions: ${JSON.stringify(plan.extensions)}`);
+	if (plan.depth) lines.push(`depth: ${plan.depth}`);
 	lines.push("---", "");
 	return lines.join("\n") + (plan.systemPrompt ?? "");
 }
@@ -139,6 +143,9 @@ export async function planScaffold(req: ScaffoldInput, ctx: ScaffoldContext): Pr
 		if (!isPathSafeName(s)) {
 			errors.push(`skills entry ${JSON.stringify(s)} is not a plain name (path separators and ".." are not allowed)`);
 		}
+	}
+	if (req?.depth !== undefined && (typeof req.depth !== "number" || !Number.isInteger(req.depth) || req.depth < 0)) {
+		errors.push(`depth must be a non-negative integer when given, got ${JSON.stringify(req.depth)}`);
 	}
 	const configs = req?.templateConfigs ?? {};
 	if (typeof configs !== "object" || configs === null || Array.isArray(configs)) {
@@ -204,6 +211,15 @@ export async function planScaffold(req: ScaffoldInput, ctx: ScaffoldContext): Pr
 		knownExtensionTools: ctx.knownExtensionTools,
 	});
 	for (const c of result.conflicts) errors.push(c.message);
+	errors.push(
+		...checkDepthRules({
+			depth: req.depth ?? 0,
+			tools,
+			maxDepth: (ctx.config?.base ?? DEFAULT_CONFIG).maxDepth,
+			exemptTools: [...configFiles.map((f) => f.tool), ...cliFiles.map((f) => f.tool)],
+			knownExtensionTools: ctx.knownExtensionTools,
+		}).map(renderDepthViolation),
+	);
 	const cross = checkCrossList({
 		tools,
 		extensions,
@@ -225,7 +241,7 @@ export async function planScaffold(req: ScaffoldInput, ctx: ScaffoldContext): Pr
 	const files = [
 		{
 			relPath: "AGENT.md",
-			content: renderAgentMd({ description: req.description.trim(), model: req.model?.trim(), tools, skills, extensions, systemPrompt: req.systemPrompt }),
+			content: renderAgentMd({ description: req.description.trim(), model: req.model?.trim(), tools, skills, extensions, depth: req.depth, systemPrompt: req.systemPrompt }),
 		},
 		...configFiles.map((f) => ({
 			relPath: path.join("tools", `${f.tool}${CONFIG_SUFFIX}`),

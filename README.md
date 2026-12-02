@@ -59,6 +59,13 @@ guardrails against model mistakes, not a security sandbox (see
   reaped, including when the parent dies.
 - **Trust and containment.** Project agents need an affirmatively trusted
   project, and a task `cwd` must stay inside the parent's repo root.
+- **Opt-in nesting.** An agent with `depth: 1` and the `subagent` tool can
+  dispatch leaf agents of its own (one level). A nested child must be identical
+  to or stricter than its dispatcher (tools, blocked writes, CLI grammar,
+  skills, extensions, model, trust, containment) or the whole dispatch is
+  refused. A tree-wide cap (`maxLiveSessions`, `leafReserve`) bounds live
+  sessions, and the whole tree dies with the top-level parent. See
+  [NESTING.md](extensions/subagent/NESTING.md).
 - **Scaffolding.** The `scaffold_agent` tool and the `/scaffold-agent` command
   write identical agent definitions and refuse conflicting ones.
 
@@ -105,6 +112,7 @@ user agents. Keep those directories gitignored.
 |---|---|
 | [extensions/subagent/README.md](extensions/subagent/README.md) | Full user guide: agent format, dispatching, templates, conflict rule, scaffolding, extensions and cross-listing, configuration (`~/.pi/agent/extensions/subagent.json`), budgets, containment, context files, trust, environment |
 | [extensions/subagent/CLI_TOOLS.md](extensions/subagent/CLI_TOOLS.md) | CLI tools reference: `<tool>.cli.json` fields, grammar, limits, denylist, markers, worked example |
+| [extensions/subagent/NESTING.md](extensions/subagent/NESTING.md) | Nested subagents: opting in with `depth`, global caps, the permission rule, escape-hatch restriction, timeouts, cleanup, usage roll-up, worked example |
 | [tests/README.md](tests/README.md) | Test suite layout, fixtures, how to run |
 | [AGENTS.md](AGENTS.md) | Compatibility procedure: unit tests, typecheck, manual checks against real pi, version bumps |
 

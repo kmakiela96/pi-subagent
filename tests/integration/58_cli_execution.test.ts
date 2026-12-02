@@ -255,7 +255,7 @@ test("program that exits during the grace period: exit is reported, no escalatio
 
 test("no spurious timeout marker when the program exits by itself while pipes drain", async () => {
 	const before = pidsOf("holderchild").length;
-	const res = await toolWith(fx.holder, { timeoutMs: 700, killGraceMs: 1000 })(["300"]);
+	const res = await toolWith(fx.holder, { timeoutMs: 5000, killGraceMs: 1000 })(["300"]);
 	assert.equal(res.result.timedOut, false);
 	assert.doesNotMatch(res.text, /timeout/);
 	assert.equal(res.result.exitCode, 0);

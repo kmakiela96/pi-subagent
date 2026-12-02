@@ -2,7 +2,9 @@ import { getMarkdownTheme, type ToolDefinition } from "@earendil-works/pi-coding
 import { Container, Markdown, Spacer, Text } from "@earendil-works/pi-tui";
 import type { AgentScope } from "../agents/discovery.ts";
 import type { DisplayItem, TaskResult } from "../dispatch.ts";
-import { emptyUsage, formatDuration, formatUsage, type UsageStats } from "../run/output.ts";
+import { formatDuration, formatUsage } from "../run/output.ts";
+import { sumUsage } from "../shared/types.ts";
+import type { HeartbeatDetails } from "./heartbeat.ts";
 import type { SubagentParams } from "./schema.ts";
 
 const COLLAPSED_ITEM_COUNT = 10;
@@ -13,6 +15,8 @@ export interface SubagentDetails {
 	configPath: string | null;
 	results: TaskResult[];
 }
+
+export type SubagentUpdateDetails = SubagentDetails | HeartbeatDetails;
 
 export function formatProvenance(r: Pick<TaskResult, "toolProvenance" | "envPins" | "provenanceNotes">): string {
 	const prov = Object.entries(r.toolProvenance ?? {});
@@ -47,8 +51,8 @@ export const renderCall: NonNullable<SubagentTool["renderCall"]> = (args, theme)
 };
 
 export const renderResult: NonNullable<SubagentTool["renderResult"]> = (result, { expanded }, theme) => {
-	const details = result.details as SubagentDetails | undefined;
-	if (!details || details.results.length === 0) {
+	const details = result.details as SubagentUpdateDetails | undefined;
+	if (!details || "kind" in details || details.results.length === 0) {
 		const first = result.content[0];
 		return new Text(first?.type === "text" ? first.text : "(no output)", 0, 0);
 	}
@@ -62,15 +66,7 @@ export const renderResult: NonNullable<SubagentTool["renderResult"]> = (result, 
 					? theme.fg("warning", "⏱")
 					: theme.fg("error", "✗");
 
-	const total: UsageStats = emptyUsage();
-	for (const r of details.results) {
-		total.input += r.usage.input;
-		total.output += r.usage.output;
-		total.cacheRead += r.usage.cacheRead;
-		total.cacheWrite += r.usage.cacheWrite;
-		total.cost += r.usage.cost;
-		total.turns += r.usage.turns;
-	}
+	const total = sumUsage(details.results.map((r) => r.usage));
 
 	const renderItems = (items: DisplayItem[], limit?: number) => {
 		const shown = limit ? items.slice(-limit) : items;

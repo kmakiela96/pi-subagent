@@ -177,6 +177,7 @@ function parseUsage(v: unknown, at: string): UsageStats {
     cost: reqNum(o, "cost", at),
     contextTokens: reqNum(o, "contextTokens", at),
     turns: reqNum(o, "turns", at),
+    ...(o["incomplete"] === true ? { incomplete: true } : {}),
   };
 }
 

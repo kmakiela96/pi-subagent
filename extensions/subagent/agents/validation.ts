@@ -3,6 +3,7 @@ import * as path from "node:path";
 import { validateCliConfig } from "../cli/config.ts";
 import type { AgentDefinition } from "./discovery.ts";
 import { type Attribution, checkCrossList, type CrossListDiagnostic, unattributedMessage } from "../policy/cross-list.ts";
+import { checkDepthRules, renderDepthViolation } from "../policy/depth.ts";
 import { checkConflicts, type TemplateToolInfo } from "../policy/conflict-rule.ts";
 import { errorMessage } from "../shared/errors.ts";
 import {
@@ -21,6 +22,7 @@ import {
 export interface DispatchValidationOptions {
 	knownExtensionTools?: Readonly<Record<string, readonly string[]>>;
 	resolver?: TemplateResolver;
+	maxDepth: number;
 	toolIdleMs?: number;
 	toolIdleMsFor?: (agent: AgentDefinition) => number | undefined;
 }
@@ -33,7 +35,7 @@ export interface AgentToolValidation {
 	attributions: Record<string, Attribution>;
 }
 
-export async function validateAgentToolConfigs(agent: AgentDefinition, opts: DispatchValidationOptions = {}): Promise<string[]> {
+export async function validateAgentToolConfigs(agent: AgentDefinition, opts: DispatchValidationOptions): Promise<string[]> {
 	return (await decideAgentToolConfigs(agent, opts)).errors;
 }
 
@@ -48,7 +50,7 @@ const emptyListing = (): ToolListing => ({ files: [], entries: [], cliEntries: [
 
 export async function decideAgentToolConfigs(
 	agent: AgentDefinition,
-	opts: DispatchValidationOptions = {},
+	opts: DispatchValidationOptions,
 ): Promise<AgentToolValidation> {
 	const toolsDir = path.join(agent.dir, "tools");
 	let listing: ToolListing = emptyListing();
@@ -121,6 +123,19 @@ export async function decideAgentToolConfigs(
 		if (c.invalidTemplate) continue;
 		errors.push(`${agent.agentFile}: ${c.message}`);
 	}
+	if (agent.depth.kind === "invalid") {
+		errors.push(`${agent.agentFile}: ${agent.depth.problem}`);
+	} else {
+		for (const v of checkDepthRules({
+			depth: agent.depth.value,
+			tools: agent.tools,
+			maxDepth: opts.maxDepth,
+			exemptTools: [...listing.entries.map((e) => e.tool), ...cliTools],
+			knownExtensionTools: opts.knownExtensionTools,
+		})) {
+			errors.push(`${agent.agentFile}: ${renderDepthViolation(v)}`);
+		}
+	}
 	const backed = listing.entries.map((e) => e.tool).filter((t) => agent.tools.includes(t));
 	const cross = checkCrossList({
 		tools: agent.tools,
@@ -160,7 +175,7 @@ export interface DispatchValidation {
 
 export async function validateDispatchAgentsDetailed(
 	agents: readonly AgentDefinition[],
-	opts: DispatchValidationOptions = {},
+	opts: DispatchValidationOptions,
 ): Promise<DispatchValidation> {
 	const problems: string[] = [];
 	const templateTools = new Map<string, string[]>();
