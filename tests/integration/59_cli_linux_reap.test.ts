@@ -31,13 +31,15 @@ test("Linux container: the 58 CLI execution suite passes with real /proc tags (a
 	try {
 		mkdirSync(path.join(stage, "node_modules"), { recursive: true });
 		const pca = realpathSync(path.join(REPO_ROOT, "node_modules/@earendil-works/pi-coding-agent"));
-		const deps = path.join(pca, "node_modules");
+		const nestedDeps = path.join(pca, "node_modules");
+		const hoisted = !existsSync(nestedDeps); // pi 1.8.0 hoists dependencies next to the package
+		const deps = hoisted ? path.dirname(path.dirname(pca)) : nestedDeps;
 		if (!existsSync(deps)) throw new Error("pi-coding-agent dependencies not found");
-		cpSync(deps, path.join(stage, "node_modules"), { recursive: true, dereference: true });
+		cpSync(deps, path.join(stage, "node_modules"), { recursive: true, dereference: true, filter: (src) => !(hoisted && src === pca) });
 		cpSync(pca, path.join(stage, "node_modules/@earendil-works/pi-coding-agent"), {
 			recursive: true,
 			dereference: true,
-			filter: (src) => !src.startsWith(deps) && !/\/(docs|examples)(\/|$)/.test(src.slice(pca.length)),
+			filter: (src) => (hoisted || !src.startsWith(deps)) && !/\/(docs|examples)(\/|$)/.test(src.slice(pca.length)),
 		});
 		const script = [
 			"set -e",

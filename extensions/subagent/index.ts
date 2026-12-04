@@ -18,7 +18,7 @@ function assertNever(x: never): never {
 	throw new Error(`unhandled nesting mode ${JSON.stringify(x)}`);
 }
 
-export const VERIFIED_PI_VERSION = "1.6.1";
+export const VERIFIED_PI_VERSION = "1.8.0";
 
 export function versionNotice(running: string, verified: string = VERIFIED_PI_VERSION): string | null {
 	if (running === verified) return null;

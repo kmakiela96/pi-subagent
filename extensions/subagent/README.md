@@ -13,7 +13,7 @@ provenance reporting, and dedicated per-program CLI tools without a shell. See
 Windows does not support; on Windows the extension refuses to dispatch and says
 so at startup rather than shipping a termination path that silently fails.
 
-**Verified against pi 1.6.1.** Running a different version raises a startup
+**Verified against pi 1.8.0.** Running a different version raises a startup
 notice, not a refusal.
 
 ## Install

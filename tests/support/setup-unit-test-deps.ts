@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, symlinkSync, realpathSync, rmSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, symlinkSync, realpathSync, rmSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -34,18 +34,21 @@ function findPiCodingAgentDir(): string {
 
 function link(target: string, linkPath: string): void {
   mkdirSync(path.dirname(linkPath), { recursive: true });
-  if (existsSync(linkPath)) rmSync(linkPath, { recursive: true, force: true });
+  try { lstatSync(linkPath); rmSync(linkPath, { recursive: true, force: true }); } catch {} // lstat: also removes dangling links
   symlinkSync(target, linkPath, "dir");
   console.log(`linked ${path.relative(REPO_ROOT, linkPath)} -> ${target}`);
 }
 
 const pkgDir = findPiCodingAgentDir();
-const nested = path.join(pkgDir, "node_modules", "@earendil-works");
+const nestedScope = path.join(pkgDir, "node_modules", "@earendil-works");
+const hoistedScope = path.join(path.dirname(pkgDir)); // pi 1.8.0 hoists dependencies next to the package
+const nested = existsSync(path.join(nestedScope, "pi-ai")) ? nestedScope : hoistedScope;
+const typeboxDir = existsSync(path.join(pkgDir, "node_modules", "typebox")) ? path.join(pkgDir, "node_modules", "typebox") : path.join(path.dirname(path.dirname(pkgDir)), "typebox");
 
 link(pkgDir, path.join(REPO_ROOT, "node_modules", "@earendil-works", "pi-coding-agent"));
 link(path.join(nested, "pi-ai"), path.join(REPO_ROOT, "node_modules", "@earendil-works", "pi-ai"));
 if (existsSync(path.join(nested, "pi-schema"))) link(path.join(nested, "pi-schema"), path.join(REPO_ROOT, "node_modules", "@earendil-works", "pi-schema")); // new in pi 1.5.0; pi-ai's types import it
 link(path.join(nested, "pi-tui"), path.join(REPO_ROOT, "node_modules", "@earendil-works", "pi-tui"));
-link(path.join(pkgDir, "node_modules", "typebox"), path.join(REPO_ROOT, "node_modules", "typebox"));
+link(typeboxDir, path.join(REPO_ROOT, "node_modules", "typebox"));
 
 console.log("done — extensions/subagent/*.ts is now importable directly by plain Node (no `pi` subprocess needed).");

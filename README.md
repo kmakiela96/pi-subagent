@@ -70,7 +70,7 @@ guardrails against model mistakes, not a security sandbox (see
   write identical agent definitions and refuse conflicting ones.
 
 Platform: POSIX only (macOS and Linux). On Windows the extension refuses to
-dispatch. Verified against pi 1.6.1. Other versions get a startup notice, not
+dispatch. Verified against pi 1.8.0. Other versions get a startup notice, not
 a refusal.
 
 ## Install
